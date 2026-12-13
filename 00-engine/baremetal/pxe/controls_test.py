@@ -43,6 +43,9 @@ def run(efi, case, code, variables, out):
             assert 'VM FIXTURE' in before
             if case == 'absent':
                 wait_for('No USB keyboard')
+                result = wait_for('Benchmark complete')
+                assert result.count('PP128') == 3 and 'USB stage:' in result
+                assert 'Rebooting' not in result and 'ACPI S5 shutdown' not in result
                 return
             wait_for('USB keyboard ready')
             with socket.socket(socket.AF_UNIX) as s:

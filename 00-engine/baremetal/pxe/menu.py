@@ -53,7 +53,7 @@ def render(text, url, macs, diagnostic=None, timed=None, m2_timed=None, qwen_onl
                          ' && item ' + label + ' ${space} llm.asm - RTX 3060 (' + title + ') ||\n'
                          for m in clients)
         if label == 'llm3060q':
-            notice = 'echo Qwen3.5 GPU inference: after decode, B benchmark, R reboot, S shutdown. No auto-reset.'
+            notice = 'echo Qwen3.5 GPU inference: after decode, B benchmark, R reboot, S shutdown. Auto-bench if no USB.'
         elif label == 'llm3060m2':
             notice = 'echo M2 TIMED RESET: one automatic reboot 30/50/70/90/110 seconds after D16. No inference.'
         elif label == 'llm3060timed':

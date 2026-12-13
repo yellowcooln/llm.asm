@@ -5,6 +5,11 @@ pxe_bench:
     call clear_screen
     mov dword [cursor_x],16
     mov dword [cursor_y],16
+    cmp byte [xhci_active],1
+    je .header
+    say ctl_none
+    call ctl_diagnostic
+.header:
     say bench_header
     mov rax,[timed_hz]
     call print_dec

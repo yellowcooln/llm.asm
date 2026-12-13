@@ -22,6 +22,10 @@ xhci_dma_pa: resq 1
 xhci_ecam: resq 1
 xhci_bar0: resq 1
 xhci_size: resq 1
+xhci_phase: resq 1
+xhci_port: resd 1
+xhci_cc: resd 1
+xhci_pass: resd 1
 xhci_count: resd 1
 xhci_index: resd 1
 xhci_kbuf_head: resd 1

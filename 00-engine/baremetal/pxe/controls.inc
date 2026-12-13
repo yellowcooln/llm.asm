@@ -11,6 +11,12 @@ pxe_controls:
     jmp ctl_menu
 .no_usb:
     say ctl_none
+    call ctl_diagnostic
+    cmp byte [pxe_can_bench],1
+    jne ctl_menu
+    cmp qword [timed_hz],0
+    je ctl_menu
+    jmp pxe_bench                      ; exactly once, no power action
 ctl_menu:
     mov byte [pxe_pending],0
     cmp byte [pxe_can_bench],1
@@ -118,6 +124,24 @@ ctl_menu:
     say ctl_fail
     jmp ctl_menu
 
+ctl_diagnostic:
+    say ctl_stage
+    mov rdi,[xhci_phase]
+    test rdi,rdi
+    jz .end
+    call puts
+    say ctl_port
+    mov eax,[xhci_port]
+    call print_dec
+    say ctl_cc
+    mov eax,[xhci_cc]
+    call print_dec
+.end:
+    call nl
+    ret
+ctl_stage: db 'USB stage: ',0
+ctl_port: db '  port: ',0
+ctl_cc: db '  last CC: ',0
 ctl_find: db `USB: looking for a boot keyboard...\r\n`,0
 ctl_ready: db `USB keyboard ready\r\n`,0
 ctl_none: db `No USB keyboard. COM1 fallback (115200 8N1).\r\n`,0

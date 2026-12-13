@@ -349,7 +349,22 @@ xk_arm_int:
 ; ----------------------------------------------------------------------------
 ; xhci_kbd_init() - Probe detected xHCI controllers for a USB Boot Keyboard
 ; ----------------------------------------------------------------------------
+; Record the last completed step without printing in the transfer loop.
+%macro usb_stage 1
+    push rax
+    lea rax,[rel xphase_%1]
+    mov [xhci_phase],rax
+    pop rax
+%endmacro
 xhci_kbd_init:
+    usb_stage pci
+    cmp dword [xhci_count],0
+    je .done_early
+    usb_stage dma
+    jmp .start
+.done_early:
+    ret
+.start:
     push rbx
     push rbp
     push r12
@@ -389,6 +404,7 @@ xhci_kbd_init:
     lea r14,[r15+XK_ST]
     mov [r14+XS_MMIO],r13
 
+    usb_stage caps
     ; Enable PCI Memory Space + Bus Master (0x0006)
     mov ax,[r12+4]
     or ax,6
@@ -429,6 +445,7 @@ xhci_kbd_init:
     lea rax,[r13+rax]
     mov [r14+XS_RT],rax
 
+    usb_stage owner
     ; BIOS -> OS ownership handoff (USBLEGSUP extended cap ID=1)
     mov eax,ebx
     shr eax,16
@@ -446,7 +463,7 @@ xhci_kbd_init:
     mov rdi,rdx
     mov esi,(1<<16)                     ; HC BIOS Owned Semaphore
     xor edx,edx
-    mov ecx,1000
+    mov ecx,5000
     call xk_mmio_wait
     mov rdx,rdi
     test eax,eax
@@ -464,6 +481,7 @@ xhci_kbd_init:
     jmp .ext_lp
 .no_handoff:
 
+    usb_stage reset
     ; Halt and reset xHCI controller
     mov rbx,[r14+XS_OP]
     and dword [rbx],~1                  ; Run/Stop = 0
@@ -498,6 +516,7 @@ xhci_kbd_init:
 .ms_ok:
     mov [rbx+0x38],eax                  ; CONFIG
 
+    usb_stage buffers
     ; Scratchpad buffers from HCSPARAMS2 (up to 32 pages)
     mov eax,[r13+8]
     mov ecx,eax
@@ -545,6 +564,7 @@ xhci_kbd_init:
     mov dword [rdx+0x24],0              ; IMOD = 0
     mov dword [rdx+0x20],1              ; polling, no IRQ
 
+    usb_stage start
     ; Start controller (Run/Stop = 1)
     or dword [rbx],1
     lea rdi,[rbx+4]
@@ -554,14 +574,49 @@ xhci_kbd_init:
     call xk_mmio_wait
     test eax,eax
     jnz .ctrl_skip
-    mov ecx,50                          ; let ports settle after routing/reset
+    ; Do not assume the port power bit survived HCRST. Enable root ports if
+    ; PPC is implemented, then give USB2 gadgets time to reconnect/debounce.
+    usb_stage ports
+    mov dword [xhci_pass],0
+    mov ecx,[r14+XS_MAXPORTS]
+    test ecx,ecx
+    jz .ctrl_halt
+    mov eax,ecx
+    shl eax,4
+    lea rdx,[rbx+0x400+rax]
+    sub rdx,r13
+    cmp rdx,[xhci_size]
+    ja .ctrl_halt
+    test dword [r13+0x10],1<<3
+    jz .settle
+    lea rdi,[rbx+0x400]
+.power:
+    mov eax,[rdi]
+    test eax,1<<9
+    jnz .powered
+    and eax,XK_PORTSC_KEEP
+    or eax,1<<9
+    mov [rdi],eax
+.powered:
+    add rdi,16
+    loop .power
+.settle:
+    mov ecx,350
     call xk_mdelay
 
     ; Scan all root-hub ports for a HID Boot Keyboard
     mov r12d,1                          ; 1-based port index
 .port_lp:
     cmp r12d,[r14+XS_MAXPORTS]
-    ja .ctrl_halt
+    jbe .port_check
+    ; Bounded retries only if nothing was attached, never reuse an active slot.
+    cmp dword [xhci_port],0
+    jne .ctrl_halt
+    inc dword [xhci_pass]
+    cmp dword [xhci_pass],6
+    jb .settle
+    jmp .ctrl_halt
+.port_check:
     mov eax,r12d
     dec eax
     shl eax,4
@@ -574,6 +629,8 @@ xhci_kbd_init:
     mov eax,[rbx]
     test eax,1                          ; CCS = Current Connect Status
     jz .port_next
+    mov [xhci_port],r12d
+    usb_stage portreset
     ; If not yet enabled (USB2 needs Port Reset; USB3 auto-enables)
     test eax,2                          ; PED
     jnz .port_ready
@@ -605,6 +662,7 @@ xhci_kbd_init:
     jz .port_next
     push rcx                            ; save speed on stack
 
+    usb_stage slot
     ; Enable Slot command (TRB type 9)
     xor r8d,r8d
     xor r9d,r9d
@@ -667,6 +725,7 @@ xhci_kbd_init:
     mov [rdi+8],rax
     mov dword [rdi+16],8                ; Avg TRB Length = 8
 
+    usb_stage address
     ; Address Device command (TRB type 11)
     lea r8,[r15+XK_INCTX]
     xor r9d,r9d
@@ -724,6 +783,7 @@ xhci_kbd_init:
     jnz .disable_slot
 
 .get_cfg_hdr:
+    usb_stage descriptor
     ; GET_DESCRIPTOR(CONFIG, 9 bytes first to get wTotalLength)
     mov rdi,r15
     add rdi,XK_BUF
@@ -754,6 +814,7 @@ xhci_kbd_init:
     test eax,eax
     jnz .disable_slot
 
+    usb_stage hid
     ; Parse Config Descriptor for HID Boot Keyboard (class=3, sub=1, proto=1)
     lea rsi,[r15+XK_BUF]
     lea rdi,[rsi+r9]
@@ -833,6 +894,7 @@ xhci_kbd_init:
     push rdx
     push rcx
 
+    usb_stage config
     ; SET_CONFIGURATION(bConfigurationValue = bh)
     movzx eax,bh
     shl rax,16
@@ -945,6 +1007,7 @@ xhci_kbd_init:
     or eax,8                            ; Avg TRB Length = 8
     mov [rdi+16],eax
 
+    usb_stage endpoint
     ; Configure Endpoint command (TRB type 12)
     lea r8,[r15+XK_INCTX]
     xor r9d,r9d
@@ -957,6 +1020,7 @@ xhci_kbd_init:
 
     ; Arm first Interrupt IN transfer!
     call xk_arm_int
+    usb_stage keyboard
     mov byte [xhci_active],1
     jmp .done
 
@@ -968,6 +1032,9 @@ xhci_kbd_init:
     mov r10d,[r14+XS_SLOT]
     shl r10d,24
     or r10d,(10<<10)                    ; TRB_DISABLE_SLOT
+    mov eax,[r14+XS_EV_STS]
+    shr eax,24
+    mov [xhci_cc],eax
     call xk_cmd
     jmp .port_next
 .port_pop_next:
@@ -1215,3 +1282,20 @@ xk_hid_hi:
     db 'N','O','P','Q','R','S','T','U','V','W','X','Y','Z'
     db '!','@','#','$','%','^','&','*','(',')'
     db 13,27,8,9,' ','_','+','{','}','|',0,':',34,'~','<','>','?'
+
+xphase_pci: db 'PCI controller not matched',0
+xphase_dma: db 'DMA or BAR mapping',0
+xphase_caps: db 'capabilities',0
+xphase_owner: db 'BIOS handoff',0
+xphase_reset: db 'host reset',0
+xphase_buffers: db 'scratchpads',0
+xphase_start: db 'controller start',0
+xphase_ports: db 'waiting for connection',0
+xphase_portreset: db 'port reset',0
+xphase_slot: db 'enable slot',0
+xphase_address: db 'device address',0
+xphase_descriptor: db 'read configuration',0
+xphase_hid: db 'HID match',0
+xphase_config: db 'set configuration',0
+xphase_endpoint: db 'interrupt endpoint',0
+xphase_keyboard: db 'ready',0
