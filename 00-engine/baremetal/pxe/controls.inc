@@ -19,6 +19,10 @@ pxe_controls:
     jmp pxe_bench                      ; exactly once, no power action
 ctl_menu:
     mov byte [pxe_pending],0
+    cmp byte [xhci_active],1
+    je .choose
+    say ctl_serial
+.choose:
     cmp byte [pxe_can_bench],1
     jne .options
     cmp qword [timed_hz],0
@@ -136,15 +140,31 @@ ctl_diagnostic:
     say ctl_cc
     mov eax,[xhci_cc]
     call print_dec
+    cmp dword [xhci_port],0
+    je .end
+    call nl
+    say ctl_regs
+    mov eax,[xhci_pr_in]
+    call diag_hex32
+    say ctl_to
+    mov eax,[xhci_pr_out]
+    call diag_hex32
+    say ctl_tries
+    mov eax,[xhci_pr_tries]
+    call print_dec
 .end:
     call nl
     ret
 ctl_stage: db 'USB stage: ',0
+ctl_regs: db 'PORTSC: ',0
+ctl_to: db ' -> ',0
+ctl_tries: db '  resets: ',0
 ctl_port: db '  port: ',0
 ctl_cc: db '  last CC: ',0
 ctl_find: db `USB: looking for a boot keyboard...\r\n`,0
 ctl_ready: db `USB keyboard ready\r\n`,0
 ctl_none: db `No USB keyboard. COM1 fallback (115200 8N1).\r\n`,0
+ctl_serial: db 'COM1 only: ',0
 ctl_bench: db '[B] Benchmark   ',0
 ctl_clock: db `Unreliable clock: benchmark disabled.\r\n`,0
 ctl_options: db '[R] Reboot',0

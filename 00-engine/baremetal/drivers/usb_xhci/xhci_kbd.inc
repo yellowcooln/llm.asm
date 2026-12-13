@@ -630,36 +630,94 @@ xhci_kbd_init:
     test eax,1                          ; CCS = Current Connect Status
     jz .port_next
     mov [xhci_port],r12d
-    usb_stage portreset
-    ; If not yet enabled (USB2 needs Port Reset; USB3 auto-enables)
-    test eax,2                          ; PED
-    jnz .port_ready
+    mov [xhci_pr_in],eax
+    mov dword [xhci_pr_tries],0
+    mov dword [xhci_cc],0
+    ; An enabled port needs no reset. Even then wait for a valid speed.
+    test eax,2
+    jnz .wait_link
+.begin_reset:
+    test eax,8                          ; over-current: never retry
+    jnz .overcurrent
+    test eax,16                         ; do not reassert an active reset
+    jnz .wait_link
+    inc dword [xhci_pr_tries]
+    ; Clear only the old PRC/CSC before requesting reset; never write PED=1.
+    mov ecx,eax
+    and ecx,(1<<21)|(1<<17)
     and eax,XK_PORTSC_KEEP
-    or eax,(1<<4)                       ; PR = Port Reset
+    or ecx,eax
+    mov [rbx],ecx
+    or eax,1<<4
     mov [rbx],eax
-    mov rdi,rbx
-    mov esi,(1<<4)
-    xor edx,edx
-    mov ecx,300
-    call xk_mmio_wait
-    test eax,eax
-    jnz .port_next
-    mov ecx,20
+.wait_link:
+    ; Reset deassertion alone is not ready. Some hosts drop CCS then
+    ; re-establish the link. Wait up to 800 ms for a usable snapshot.
+    mov r10d,80
+.poll_link:
+    mov ecx,10
     call xk_mdelay
     mov eax,[rbx]
-    test eax,2                          ; PED?
-    jz .port_next
-.port_ready:
-    ; Clear RW1C change bits
+    mov [xhci_pr_out],eax
+    test eax,8
+    jnz .overcurrent
     mov ecx,eax
-    and ecx,XK_PORTSC_KEEP
-    or ecx,XK_PORTSC_CLR
+    and ecx,0x13                        ; PR=0, PED=1, CCS=1
+    cmp ecx,3
+    jne .not_ready
+    test eax,0x3c00                     ; nonzero speed
+    jz .not_ready
+    cmp dword [xhci_pr_tries],0
+    je .recover
+    test eax,1<<21                      ; fresh Port Reset Change
+    jz .not_ready
+.recover:
+    mov ecx,20                          ; reset recovery; recheck for bounce
+    call xk_mdelay
+    mov eax,[rbx]
+    mov [xhci_pr_out],eax
+    test eax,8
+    jnz .overcurrent
+    mov ecx,eax
+    and ecx,0x13
+    cmp ecx,3
+    jne .not_ready
+    test eax,0x3c00
+    jnz .port_ready
+.not_ready:
+    dec r10d
+    jnz .poll_link
+    ; A second reset is only safe before slot allocation, and only
+    ; while connected, disabled, out of reset and not over-current.
+    usb_stage prbusy
+    test eax,16
+    jnz .port_next
+    usb_stage detached
+    test eax,1
+    jz .port_next
+    test eax,2
+    jnz .enabled
+    usb_stage disabled
+    cmp dword [xhci_pr_tries],2
+    jb .begin_reset
+    jmp .port_next
+.enabled:
+    usb_stage nospeed
+    test eax,0x3c00
+    jz .port_next
+    usb_stage noprc
+    jmp .port_next
+.overcurrent:
+    mov [xhci_pr_out],eax
+    usb_stage overcurrent
+    jmp .port_next
+.port_ready:
+    mov ecx,eax
+    and ecx,XK_PORTSC_KEEP | XK_PORTSC_CLR
     mov [rbx],ecx
     mov ecx,eax
     shr ecx,10
-    and ecx,0x0f                        ; Port Speed (1=FS, 2=LS, 3=HS, 4=SS)
-    test ecx,ecx
-    jz .port_next
+    and ecx,0x0f
     push rcx                            ; save speed on stack
 
     usb_stage slot
@@ -1291,7 +1349,12 @@ xphase_reset: db 'host reset',0
 xphase_buffers: db 'scratchpads',0
 xphase_start: db 'controller start',0
 xphase_ports: db 'waiting for connection',0
-xphase_portreset: db 'port reset',0
+xphase_prbusy: db 'reset still active',0
+xphase_detached: db 'lost connection',0
+xphase_disabled: db 'not enabled',0
+xphase_nospeed: db 'missing speed',0
+xphase_noprc: db 'no reset change',0
+xphase_overcurrent: db 'over-current',0
 xphase_slot: db 'enable slot',0
 xphase_address: db 'device address',0
 xphase_descriptor: db 'read configuration',0

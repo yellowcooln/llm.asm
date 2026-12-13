@@ -1,5 +1,5 @@
 """Exercise actual polled USB input and power events in a disposable OVMF guest.
-Use only with qwen-limit/qwen-invalid fixtures from probe.py, never live media.
+Use only with synthetic qwen-* fixtures from probe.py, never live media.
 """
 import argparse
 import json
@@ -26,7 +26,7 @@ def run(efi, case, code, variables, out):
            '-drive', 'if=pflash,format=raw,file='+str(out/'vars.fd'),
            '-drive', 'if=virtio,format=raw,readonly=on,file=fat:ro:'+str(out/'fat'),
            '-device', 'qemu-xhci,id=x', '-device', 'usb-mouse,bus=x.0,port=1']
-    if case != 'absent':
+    if case not in ('absent', 'short'):
         cmd += ['-device', 'usb-kbd,bus=x.0,port=2,usb_version=2']
     events = []
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL) as vm:
@@ -41,6 +41,15 @@ def run(efi, case, code, variables, out):
                 raise RuntimeError((word, serial.read_text(errors='replace')[-520:]))
             before = wait_for('DIAG STOP' if case == 'error' else '[D24]')
             assert 'VM FIXTURE' in before
+            if case == 'short':
+                wait_for('No USB keyboard')
+                wait_for('Benchmark stopped:')
+                result = wait_for('COM1 only')
+                assert result.count('PP128') == 1 and 'Benchmark complete' not in result
+                assert 'Benchmark stopped: early EOS' in result, result[-440:]
+                assert 'Trial: 2  new tokens: 1' in result, result[-440:]
+                assert 'COM1 only' in result and 'PORTSC:' in result
+                return
             if case == 'absent':
                 wait_for('No USB keyboard')
                 result = wait_for('Benchmark complete')
@@ -81,6 +90,7 @@ def run(efi, case, code, variables, out):
                     log = wait_for('Benchmark complete')
                     assert log.count('PP128') == 3 and log.count('TG63') == 3
                     assert log.count('IDs: 9314BBC5') == 3
+                    assert 'First IDs:' + ' 42'*8 in log
                 if case == 'error':
                     key('b')
                     assert 'Benchmark' not in serial.read_text(errors='replace')
@@ -108,7 +118,7 @@ def run(efi, case, code, variables, out):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('case', choices=['reset', 'off', 'absent', 'error', 'bench'])
+    p.add_argument('case', choices=['reset', 'off', 'absent', 'error', 'bench', 'short'])
     p.add_argument('efi', type=Path)
     p.add_argument('dir', type=Path)
     p.add_argument('--code', type=Path, required=True)

@@ -25,6 +25,9 @@ xhci_size: resq 1
 xhci_phase: resq 1
 xhci_port: resd 1
 xhci_cc: resd 1
+xhci_pr_in: resd 1
+xhci_pr_out: resd 1
+xhci_pr_tries: resd 1
 xhci_pass: resd 1
 xhci_count: resd 1
 xhci_index: resd 1

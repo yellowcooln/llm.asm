@@ -18,7 +18,8 @@ M2 = {'m2-ok': 30, 'm2-gsp': 50, 'm2-timeout': 50, 'm2-setup': 70,
 TIMED.update(M2)
 
 
-QWEN = {'qwen-limit': 16, 'qwen-eos': 1, 'qwen-empty': 0, 'qwen-invalid': 0, 'qwen-stale': 0}
+QWEN = {'qwen-limit': 16, 'qwen-eos': 1, 'qwen-empty': 0, 'qwen-invalid': 0, 'qwen-stale': 0,
+        'qwen-short-bench': 16}
 
 
 def qwen_fixture(case):
@@ -26,6 +27,12 @@ def qwen_fixture(case):
     # deliberately synthetic callbacks. No test hooks in the live loader.
     first = {'qwen-invalid': 100, 'qwen-empty': 99}.get(case, 42)
     next_id = 99 if case == 'qwen-eos' else 42
+    # In the second measured trial only, force EOS after the first ID.
+    short = '''cmp r12d,2
+    jne .normal_step
+    mov eax,99
+    ret
+.normal_step:''' if case == 'qwen-short-bench' else ''
     advance = 'nop' if case == 'qwen-stale' else 'inc qword [llm_info_cur+16]'
     callbacks = ['noop', 'encode', 'piece', 'prefill', 'first', 'step', 'noop', 'info']
     setup = ''.join(f'    lea rax,[qtest_{fn}]\n    mov [llm_ops_table+{i*8}],rax\n'
@@ -67,6 +74,7 @@ qtest_step:
     cmp edi,42
     jne qtest_trap
     {advance}
+    {short}
     mov eax,{next_id}
     ret
 qtest_trap:
