@@ -68,11 +68,12 @@ iso: build/BOOTX64_QWEN35.EFI
 
 # Dedicated GA104 network disk: the ordinary MODEL.DAT fixture is not used.
 PXE_OUT ?= build/rtx3060.img
-.PHONY: pxe-3060
-pxe-3060: qwen35/build/qwen35_bm.bin | build
+.PHONY: pxe-3060 pxe-3060-diag
+pxe-3060-diag: PXE_OUT = build/rtx3060-diag.img
+pxe-3060 pxe-3060-diag: qwen35/build/qwen35_bm.bin | build
 	@test "$(TARGET)" = nvidia-ga10x && test -n "$(GGUF)" || { echo "Use TARGET=nvidia-ga10x GGUF=/path/to/qwen35.gguf"; exit 1; }
 	python3 tests/extract_ga102_blobs.py "$(NVIDIA)" build/pxe_ga102.inc GA102
-	python3 pxe/media.py --firmware "$(FIRMWARE)" --model "$(GGUF)" --output "$(PXE_OUT)"
+	python3 pxe/media.py $(if $(filter pxe-3060-diag,$@),--diagnostic) --firmware "$(FIRMWARE)" --model "$(GGUF)" --output "$(PXE_OUT)"
 
 # TARGET_DEFINES selects the target's GSP signature section in radix3.asm; the chip stamp
 # rebuilds these objects when TARGET switches between GA102 and AD102.

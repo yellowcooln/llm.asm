@@ -8,6 +8,15 @@ reserve_align 16
 sha256_ctx: resd 8
 sha256_pad: resb 128
 pxe_digest: resb 32
+%ifdef PXE_DIAG
+reserve_align 8
+diag_stage: resq 1
+diag_next: resq 1
+diag_polls: resd 1
+diag_events: resd 1
+diag_fault_active: resb 1
+diag_serial_dead: resb 1
+%endif
 %endif
 system_table: resq 1
 bs: resq 1

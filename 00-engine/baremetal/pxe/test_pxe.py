@@ -46,6 +46,32 @@ class TestPXE(unittest.TestCase):
         with self.assertRaises(ValueError):
             menu.render(BASE.replace(':error\n', ''), URL, [MAC])
 
+    def test_diagnostic_pair(self):
+        import menu
+        diag = URL.replace('boot.img', 'diag.img')
+        before = menu.render(BASE, URL, [MAC])
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'input.ipxe'
+            path.write_text(before)
+            cmd = ['python3', ROOT/'pxe/menu.py', path, '--image', URL,
+                   '--diagnostic', diag, '--mac', MAC, '--mac', MAC.upper()]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            pair = result.stdout
+        self.assertEqual(menu.remove(pair), BASE)
+        self.assertEqual(menu.render(pair, URL, [MAC]), before)
+        self.assertEqual(menu.render(pair, URL, [MAC], diag), pair)
+        for label, image in [('llm3060', URL), ('llm3060diag', diag)]:
+            match = 'iseq ${platform} efi && iseq ${buildarch} x86_64 && '
+            self.assertEqual(pair.count(match+'iseq ${netX/mac} '+MAC+' && item '+label+' '), 1)
+            self.assertIn(':'+label+'\n'+match+'goto '+label+'check || goto main_menu\n', pair)
+            self.assertIn(':'+label+'check\niseq ${netX/mac} '+MAC+' && goto '+label+'boot ||\n'
+                          'goto main_menu\n:'+label+'boot\n', pair)
+            self.assertEqual(pair.count('sanboot --no-describe --drive 0x81 '+image+' || goto error'), 1)
+        for bad in [URL, '', diag+' && shell', 'file:///boot.img']:
+            with self.assertRaises(ValueError):
+                menu.render(BASE, URL, [MAC], bad)
+
     def test_untrusted_firmware_is_rejected(self):
         import media
         with tempfile.TemporaryDirectory() as tmp:

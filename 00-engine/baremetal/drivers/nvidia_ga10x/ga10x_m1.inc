@@ -564,6 +564,7 @@ ga102_run_fwsec_frts:
     show32 k_wpr2_hi,[r14+NV_PFB_PRI_MMU_WPR2_ADDR_HI]
     call nl
 
+    pxe_step 04, "FWSEC complete | prepare BooterLoad"
     ; === M1b: Build 20,563-frame Radix3 + Queues + LibosArgs + WprMeta + BooterLoad ===
     ; 1. Build 20,563-frame Radix3 of GSP.DAT .fwimage (reuse frame_alloc & fw_tables!)
     mov r12,[payloads+16]
@@ -884,6 +885,7 @@ ga102_run_fwsec_frts:
     show32 k_wpr2_hi,[r14+NV_PFB_PRI_MMU_WPR2_ADDR_HI]
     call nl
 
+    pxe_step 05, "BooterLoad complete | init RPCs"
     ; === M1c: Send GSP_SET_SYSTEM_INFO + SET_REGISTRY & Wait for GSP_INIT_DONE! ===
     mov dword [gsp_tx_seq],0
     mov dword [gsp_rpc_seq],0
@@ -997,6 +999,9 @@ ga102_run_fwsec_frts:
     cmp rax,rbx
     jb .wait_statq
     say k_m1_statq_to
+%ifdef PXE_DIAG
+    jmp diag_stop
+%endif
     show32 k_m1_gsp_rv,[r14+GSP_RISCV_BASE+RISCV_CPUCTL]
     show32 k_gsp_mb0,[r14+GSP_FLCN_BASE+FLCN_MAILBOX0]
     show32 k_m1_mb1,[r14+GSP_FLCN_BASE+FLCN_MAILBOX1]
@@ -1032,6 +1037,12 @@ ga102_run_fwsec_frts:
 
 .statq_ready:
     say k_m1_statq_ok
+%ifdef PXE_DIAG
+    pxe_step 06, "Status linked | polling for GSP_INIT_DONE"
+    mov dword [diag_polls],0
+    mov dword [diag_events],0
+    mov qword [diag_next],0
+%endif
 
     ; Poll STATUS queue up to ~10 seconds for GSP_INIT_DONE (0x1001)!
     rdtsc
@@ -1039,6 +1050,26 @@ ga102_run_fwsec_frts:
     or rax,rdx
     mov r15,rax
 .poll_ev:
+%ifdef PXE_DIAG
+    ; Check before every pop, including an endless stream of unrelated events.
+    ; Use the same TSC budget as the normal path, not wall-clock assumptions.
+    rdtsc
+    shl rdx,32
+    or rax,rdx
+    sub rax,r15
+    mov rdx,30000000000
+    cmp rax,rdx
+    jae .diag_timeout
+    cmp rax,[diag_next]
+    jb .diag_pop
+    mov rdx,5000000000
+    add rax,rdx
+    mov [diag_next],rax
+    say d_wait
+    call diag_queue
+.diag_pop:
+    inc dword [diag_polls]
+%endif
     lea rdi,[gsp_mq_buf+0x41000]        ; producer = STATUS queue
     lea rsi,[gsp_mq_buf+0x1000]         ; peer = CMD queue (holds our RX readPtr)
     lea rdx,[gsp_rx_wire]
@@ -1047,6 +1078,9 @@ ga102_run_fwsec_frts:
     test rax,rax
     jz .ev_spin
 
+%ifdef PXE_DIAG
+    inc dword [diag_events]
+%endif
     ; Got a GSP message! Print fn, len, res
     mov ebx,[gsp_rx_wire+16+12]         ; R610_RPC.function
     show32 k_m1_ev_fn,ebx
@@ -1064,12 +1098,29 @@ ga102_run_fwsec_frts:
     lea rdx,[gsp_hs_ev]
     call hs_binary_event
     test eax,eax
+%ifdef PXE_DIAG
+    jnz .diag_hs
+    say d_bad_hs
+    jmp diag_stop
+.diag_hs:
+%else
     jz .poll_ev
+%endif
     call m1_handle_load_exec_hs
+%ifdef PXE_DIAG
+    pxe_step 16, "HS returned | next queue poll"
+    call diag_queue
+%endif
     jmp .poll_ev
 
 .ev_spin:
     pause
+%ifdef PXE_DIAG
+    jmp .poll_ev
+.diag_timeout:
+    say d_timeout
+    jmp diag_stop
+%else
     rdtsc
     shl rdx,32
     or rax,rdx
@@ -1083,8 +1134,10 @@ ga102_run_fwsec_frts:
     show32 k_m1_mb1,[r14+GSP_FLCN_BASE+FLCN_MAILBOX1]
     call nl
     jmp .done
+%endif
 
 .init_done:
+    pxe_step 17, "GSP_INIT_DONE | checking result"
     say k_m1_init_done
     mov esi,[gsp_rx_wire+16+16]
     mov rax,rsi
@@ -1095,6 +1148,10 @@ ga102_run_fwsec_frts:
     show64 k_m1_logk,[gsp_log_krnl]
     call nl
     cmp dword [gsp_rx_wire+16+16],0
+%ifdef PXE_DIAG
+    jne diag_stop
+    pxe_step 18, "GSP initialized | result zero"
+%endif
     sete al
     movzx eax,al
     jmp .done_ret
@@ -1168,6 +1225,7 @@ m1_handle_load_exec_hs:
     push r15
     lea r15,[gsp_hs_ev]
 
+    pxe_step 07, "HS 1027 | wait for suspend"
     ; 1. Wait for GSP processor suspend (GSP MAILBOX0 bit 31 = 0x80000000)
     mov ecx,40000000
 .wait_susp:
@@ -1176,16 +1234,17 @@ m1_handle_load_exec_hs:
     pause
     dec ecx
     jnz .wait_susp
-    jmp .out
+    jmp .hs_failed
 .suspended:
 
+    pxe_step 08, "Suspended | reset Falcon"
     ; 2. Reset GSP into Falcon mode
     mov r12d,GSP_FLCN_BASE
     mov r13d,GSP_RISCV_BASE
     mov ebp,GSP_FBIF_BASE
     call flcn_reset_falcon
     test eax,eax
-    jz .out
+    jz .hs_failed
 
     ; Disable CTX req & set TRANSCFG(0) = LOCAL_FB (0) | PHYSICAL (4) | BAR2_FN0 (0)
     lea rax,[r14+rbp]
@@ -1197,6 +1256,7 @@ m1_handle_load_exec_hs:
     or edx,0x4
     mov [rax+FBIF_TRANSCFG0],edx
 
+    pxe_step 09, "Falcon ready | IMEM transfer"
     ; 3a. DMA IMEM from FB (imemPhysAddr @ +0, ucodeImemVA @ +32, PA @ +36, Size @ +40)
     ; NOTE: GSP already passes srcPhysAddr directly (NO memOff subtraction!)
     mov edi,[r15+36]
@@ -1206,8 +1266,9 @@ m1_handle_load_exec_hs:
     mov r8d,(1<<4)|(1<<2)|(6<<8)
     call flcn_dma_xfer
     test eax,eax
-    jz .out
+    jz .hs_failed
 
+    pxe_step 10, "IMEM done | DMEM transfer"
     ; 3b. DMA DMEM from FB (dmemPhysAddr @ +8, ucodeDmemVA @ +44, PA @ +48, Size @ +52)
     mov edi,[r15+48]
     xor esi,esi
@@ -1222,8 +1283,9 @@ m1_handle_load_exec_hs:
     mov ecx,[r15+52]
     call flcn_dma_xfer
     test eax,eax
-    jz .out
+    jz .hs_failed
 
+    pxe_step 11, "DMEM done | launch HS"
     ; 3c. Program GSP BROM PKC params (hsSigDmemAddr @ +56, engIdMask @ +60, ucodeId @ +64)
     lea rax,[r14+r13]
     mov edx,[r15+56]
@@ -1257,20 +1319,22 @@ m1_handle_load_exec_hs:
     pause
     dec ecx
     jnz .gsp_poll_h
-    jmp .out
+    jmp .hs_failed
 
 .hs_halted:
+    pxe_step 12, "HS halted | resume RISC-V"
     show32 k_gsp_mb0,[r14+GSP_FLCN_BASE+FLCN_MAILBOX0]
     ; 4. Core resume (kgspExecuteCoreResume_TU102): reset GSP to RISC-V, reload MAILBOX0/1
     call flcn_reset_riscv
     test eax,eax
-    jz .out
+    jz .hs_failed
     mfence
     lea rax,[gsp_libos_args]
     mov [r14+GSP_FLCN_BASE+FLCN_MAILBOX0],eax
     shr rax,32
     mov [r14+GSP_FLCN_BASE+FLCN_MAILBOX1],eax
 
+    pxe_step 13, "RISC-V reset | trigger SEC2 reload"
     ; Kick SEC2 (BooterReload loaded by GSP) to resume GSP-RM in WPR2!
     lea rbx,[r14+SEC2_FLCN_BASE]
     mov edx,[rbx+FLCN_CPUCTL]
@@ -1290,15 +1354,24 @@ m1_handle_load_exec_hs:
     pause
     dec ecx
     jnz .poll_reload
-    jmp .out
+    jmp .hs_failed
 
 .reloaded:
+    pxe_step 14, "Reload signaled | read mailboxes"
     ; Program GSP FALCON_OS = appVersion (0)
     mov dword [r14+GSP_FLCN_BASE+FLCN_OS],GSPRM_BOOT_APP_VER
     show32 k_m1_mb0,[r14+SEC2_FLCN_BASE+FLCN_MAILBOX0]
     show32 k_m1_gsp_rv,[r14+GSP_RISCV_BASE+RISCV_CPUCTL]
     call nl
-
+%ifdef PXE_DIAG
+    pxe_step 15, "HS reloaded | return from handler"
+    jmp .out
+.hs_failed:
+    say d_hs_timeout
+    jmp diag_stop
+%else
+.hs_failed:
+%endif
 .out:
     pop r15
     pop r13

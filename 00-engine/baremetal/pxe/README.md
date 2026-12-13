@@ -31,6 +31,32 @@ Use a new output path for each build. A valid GGUF header, a successful `--inspe
 
 GA104 uses the same MAIN context accounting already implemented for Ada (see [upstream #197](https://github.com/alesha-pro/llm.asm/pull/197)). The frame-buffer region selector also preserves its descriptor across diagnostic output ([upstream #251](https://github.com/alesha-pro/llm.asm/issues/251)). Physical GA104 validation is still required.
 
+## Diagnostic image (optional)
+
+Use `make -C 00-engine/baremetal pxe-3060-diag` with the same NVIDIA, FIRMWARE and GGUF inputs and a **different** `PXE_OUT` (default `build/rtx3060-diag.img`). The normal target does not enable tracing. Keep both images. Add a second exact-match `location = /rtx3060-diag.img` with the same client restriction and its own alias, then pass `--diagnostic http://192.0.2.10:8081/rtx3060-diag.img` alongside `--image` when rendering the menu. Removing `--diagnostic` and rendering again restores the single entry. No boot default changes.
+
+Choose **llm.asm - RTX 3060 (DIAGNOSTIC)**. Capture the last screen including the last `[Dnn]` and the lines below it. These markers identify code reached, not proof of a successful operation:
+
+- D01–D05: console, target PCI match, FWSEC and BooterLoad; D06: status queue linked.
+- D07–D14: event 0x1027 suspend, Falcon reset, IMEM, DMEM, HS launch, RISC-V resume and SEC2 reload. D15: reload handler epilogue. D16: back in the caller, before the next poll. These events can recur.
+- D17: `GSP_INIT_DONE` received, D18: result zero, D19: M2 entry, D20: M2 passed and about to call the engine. D20 does not prove generation.
+- `WAIT` shows hex read/write indexes in the status (SQ) and command (CQ) rings, M1 poll/event counts and last RPC function. Snapshots are not atomic. Heartbeats are spaced by 5 billion TSC ticks, with a 30 billion tick M1 event budget including busy polls. A timeout or HS failure stops this diagnostic boot with the last step instead of continuing into the shell. Timing can differ from the normal image.
+- A fatal CPU exception after console startup reports the vector, error, RIP, image-relative offset (RVA), CR2 and last stage. CR2 is meaningful for page faults. In this flat EFI layout the RVA is also the file offset for instructions inside the image. Keep the corresponding EFI for comparison. COM1 is attempted first, with bounded waits. If the framebuffer stops updating or the CPU stalls inside an MMIO access, no software message is guaranteed; use serial capture when available.
+
+### Isolated display regression probes
+
+After building the image, run from `00-engine/baremetal` on a KVM host with NASM, QEMU and a matching OVMF pair. `CODE` and `VARS` are paths to the firmware and variable template. Use a new test directory. These temporary test executables skip payload I/O, **not** the actual IDT/console setup. One executes UD2, the other initializes empty host queues and enters the M1 poll loop without a GPU. The test VM has no NIC or physical disks. Never install either probe in a boot menu.
+
+```sh
+scratch=$(mktemp -d)
+for case in fault timeout; do
+  python3 pxe/probe.py "$case" "$scratch/$case.efi" &&
+  python3 pxe/probe.py "$case" "$scratch/$case.efi" --run "$CODE" "$VARS" "$scratch/$case" || exit 1
+done
+```
+
+Inspect `frame.ppm` and `serial.txt` in each result directory. Expect CPU fault vector 6 at the UD2 offset and an empty queue with advancing polls followed by D06 timeout, respectively. Neither is a hardware inference test.
+
 ## Serve and select
 
 1. Put the finished `.img` outside any public document root, readable only by the origin service. Adapt `nginx.conf.example` to your volume, listener and **reserved client IP**. The provided example uses documentation-only addresses. On ifupdown systems with a separate data volume see `nginx-order.conf.example`. Validate `nginx -t` before activation. Confirm HEAD returns the exact file length and a request for the last sector returns 206 with the right Content-Range. Verify access from other hosts is denied.

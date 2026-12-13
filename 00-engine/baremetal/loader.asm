@@ -38,6 +38,29 @@ efi_call:
     mov rax,%2
     call hex
 %endmacro
+%ifdef PXE_DIAG
+%ifndef PXE_3060
+    %error PXE_DIAG requires PXE_3060
+%endif
+%endif
+; No instructions or strings in the normal build. Preserve flags, RAX and RDI
+; around puts; emit preserves the other integer registers.
+%macro pxe_step 2
+%ifdef PXE_DIAG
+    jmp short %%show
+%%msg: db '[D',%str(%1),'] ',%2,13,10,0
+%%show:
+    pushfq
+    push rax
+    push rdi
+    lea rdi,[%%msg]
+    mov [diag_stage],rdi
+    call puts
+    pop rdi
+    pop rax
+    popfq
+%endif
+%endmacro
 entry:
     cld
     mov [handle],rcx
@@ -229,6 +252,7 @@ entry:
     call clear_screen
     mov byte [draw_enabled],1
     say console_ready
+    pxe_step 01, "RTX 3060 DIAGNOSTIC | GPU probe"
 %ifndef QWEN35_ENGINE
     call net_stack_init
 %endif
@@ -475,6 +499,9 @@ check_model:
 %include "discovery.inc"
 %include "runtime.inc"
 %include "console.inc"
+%ifdef PXE_DIAG
+%include "pxe/diagnostics.inc"
+%endif
 %define GUEST 1
 %include "hal/gpu_ops.inc"
 %include "hal/net_ops.inc"

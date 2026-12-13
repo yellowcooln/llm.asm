@@ -75,7 +75,20 @@ exception:
     field k_error,[rsp+56]
     call nl
     cmp qword [rsp+48],3
+%ifdef PXE_DIAG
+    je .resume_breakpoint
+    ; COM1 already has the original frame. Never recurse through a broken GOP.
+    test bl,bl
+    jz halt
+    cmp byte [diag_fault_active],0
     jne halt
+    mov byte [diag_fault_active],1
+    lea rbp,[rsp+48]                   ; vector, error, RIP, CS, RFLAGS, RSP, SS
+    jmp diag_fault
+.resume_breakpoint:
+%else
+    jne halt
+%endif
     mov [draw_enabled],bl
     pop rbx
     pop rsi

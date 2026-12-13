@@ -26,10 +26,33 @@ emit_serial_only:
     push rdx
     push rax
     mov dx,0x3fd
+%ifdef PXE_DIAG
+    ; An absent or stuck COM1 must not prevent the framebuffer report.
+    cmp byte [diag_serial_dead],0
+    jne .skip_serial
+    push rcx
+    mov ecx,16384
+.wait:
+    in al,dx
+    test al,32
+    jnz .ready
+    pause
+    dec ecx
+    jnz .wait
+    pop rcx
+    mov byte [diag_serial_dead],1
+.skip_serial:
+    pop rax
+    pop rdx
+    ret
+.ready:
+    pop rcx
+%else
 .wait:
     in al,dx
     test al,32
     jz .wait
+%endif
     pop rax
     mov dx,0x3f8
     out dx,al

@@ -18,9 +18,15 @@ def remove(text):
     return clean
 
 
-def render(text, url, macs):
-    if not re.fullmatch(r'https?://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_./-]+\.img', url):
-        raise ValueError('use a plain HTTP(S) image URL without credentials or iPXE commands')
+def render(text, url, macs, diagnostic=None):
+    profiles = [('llm3060', 'UEFI, experimental', url)]
+    if diagnostic is not None:
+        if diagnostic == url:
+            raise ValueError('diagnostics require a separate image')
+        profiles.append(('llm3060diag', 'DIAGNOSTIC', diagnostic))
+    for _, _, image in profiles:
+        if not re.fullmatch(r'https?://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_./-]+\.img', image):
+            raise ValueError('use a plain HTTP(S) image URL without credentials or iPXE commands')
     if not macs or not all(re.fullmatch(r'([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}', m) for m in macs):
         raise ValueError('expected at least one colon-separated MAC')
     text = remove(text)
@@ -30,17 +36,18 @@ def render(text, url, macs):
     item = 'item --gap Tools:\n'
     clients = sorted({m.lower() for m in macs})
     match = 'iseq ${platform} efi && iseq ${buildarch} x86_64 && '
-    items = ''.join(match + 'iseq ${netX/mac} ' + m +
-                    ' && item llm3060 ${space} llm.asm - RTX 3060 (UEFI, experimental) ||\n'
-                    for m in clients)
+    items = action = ''
+    for label, title, image in profiles:
+        items += ''.join(match + 'iseq ${netX/mac} ' + m +
+                         ' && item ' + label + ' ${space} llm.asm - RTX 3060 (' + title + ') ||\n'
+                         for m in clients)
+        action += (f':{label}\n' + match + f'goto {label}check || goto main_menu\n:{label}check\n' +
+                   ''.join('iseq ${netX/mac} ' + m + f' && goto {label}boot ||\n' for m in clients) +
+                   f'goto main_menu\n:{label}boot\n'
+                   'echo Starting llm.asm on the GA104 RTX 3060. Local console; network load may take minutes.\n'
+                   'sanboot --no-describe --drive 0x81 ' + image + ' || goto error\n'
+                   'goto main_menu\n')
     text = text.replace(item, item + BEGIN + items + END)
-    action = (':llm3060\n' + match + 'goto llm3060check || goto main_menu\n:llm3060check\n' +
-              ''.join('iseq ${netX/mac} ' + m + ' && goto llm3060boot ||\n'
-                      for m in clients) +
-              'goto main_menu\n:llm3060boot\n'
-              'echo Starting llm.asm on the GA104 RTX 3060. Local console; network load may take minutes.\n'
-              'sanboot --no-describe --drive 0x81 ' + url + ' || goto error\n'
-              'goto main_menu\n')
     return text.replace('\n:windows\n', '\n' + BEGIN + action + END + ':windows\n')
 
 
@@ -48,6 +55,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('base', type=Path)
     parser.add_argument('--image', required=True)
+    parser.add_argument('--diagnostic', help='add a second gated entry using this image URL')
     parser.add_argument('--mac', action='append', required=True)
     args = parser.parse_args()
-    sys.stdout.write(render(args.base.read_bytes().decode(), args.image, args.mac))
+    sys.stdout.write(render(args.base.read_bytes().decode(), args.image, args.mac, args.diagnostic))

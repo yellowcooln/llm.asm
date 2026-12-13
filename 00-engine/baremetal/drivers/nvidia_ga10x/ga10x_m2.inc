@@ -160,6 +160,10 @@ m2_rpc_call:
     cmp rax,rbx
     jb .poll
     ; Timeout
+%ifdef PXE_DIAG
+    say d_rpc_timeout
+    call diag_queue
+%endif
     show32 k_m2_fn,r12d
     show32 k_m2_res,0xdeadbeef
     call nl

@@ -48,6 +48,7 @@ gpu_probe:
     jmp .done
 
 .found_gpu:
+    pxe_step 02, "PCI match | probing BARs and VBIOS"
     mov ecx,[r12+4]
     mov [gpu_pci_id],ecx
     lea rsi,[gpu_pci_id_table]
@@ -172,12 +173,23 @@ gpu_probe:
     show64 k_fw_dmem,[vbios_out+24]
     show64 k_fw_if,[vbios_out+32]
     call nl
+    pxe_step 03, "M1 | start FWSEC"
     call ga102_run_fwsec_frts
     test eax,eax
+%ifdef PXE_DIAG
+    jz diag_stop
+%else
     jz .done
+%endif
+    pxe_step 19, "M2 | smoke test"
     call ga102_run_m2
     test eax,eax
+%ifdef PXE_DIAG
+    jz diag_stop
+%else
     jz .done
+%endif
+    pxe_step 20, "M2 passed | starting Qwen"
 %ifdef QWEN35_ENGINE
     call ga102_run_qwen35
 %else
