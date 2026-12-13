@@ -1050,6 +1050,13 @@ ga102_run_fwsec_frts:
     or rax,rdx
     mov r15,rax
 .poll_ev:
+%ifdef PXE_TIMED
+    cmp byte [timed_armed],1
+    jne .pre_marker
+    call timed_deadline
+    jmp .diag_pop
+.pre_marker:
+%endif
 %ifdef PXE_DIAG
     ; Check before every pop, including an endless stream of unrelated events.
     ; Use the same TSC budget as the normal path, not wall-clock assumptions.
@@ -1107,7 +1114,9 @@ ga102_run_fwsec_frts:
     jz .poll_ev
 %endif
     call m1_handle_load_exec_hs
-%ifdef PXE_DIAG
+%ifdef PXE_TIMED
+    call timed_arm
+%elifdef PXE_DIAG
     pxe_step 16, "HS returned | next queue poll"
     call diag_queue
 %endif
@@ -1137,6 +1146,9 @@ ga102_run_fwsec_frts:
 %endif
 
 .init_done:
+%ifdef PXE_TIMED
+    jmp timed_result                    ; never enter M2 or run inference
+%endif
     pxe_step 17, "GSP_INIT_DONE | checking result"
     say k_m1_init_done
     mov esi,[gsp_rx_wire+16+16]

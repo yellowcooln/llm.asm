@@ -72,6 +72,34 @@ class TestPXE(unittest.TestCase):
             with self.assertRaises(ValueError):
                 menu.render(BASE, URL, [MAC], bad)
 
+    def test_timed_is_opt_in(self):
+        import menu
+        diag = URL.replace('boot.img', 'diag.img')
+        timed = URL.replace('boot.img', 'timed.img')
+        pair = menu.render(BASE, URL, [MAC], diag)
+        self.assertNotIn('TIMED RESET', pair)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'menu.ipxe'
+            path.write_text(pair)
+            cmd = ['python3', ROOT/'pxe/menu.py', path, '--image', URL,
+                   '--diagnostic', diag, '--timed', timed, '--mac', MAC]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out = result.stdout
+        self.assertEqual(menu.remove(out), BASE)
+        self.assertEqual(menu.render(out, URL, [MAC], diag), pair)
+        self.assertEqual(menu.render(out, URL, [MAC], diag, timed), out)
+        match = 'iseq ${platform} efi && iseq ${buildarch} x86_64 && '
+        self.assertIn(match+'iseq ${netX/mac} '+MAC+' && item llm3060timed ', out)
+        self.assertIn('TIMED RESET', out)
+        self.assertIn(':llm3060timed\n'+match+'goto llm3060timedcheck || goto main_menu\n', out)
+        self.assertIn(':llm3060timedcheck\niseq ${netX/mac} '+MAC+' && goto llm3060timedboot ||\n'
+                      'goto main_menu\n:llm3060timedboot\n', out)
+        self.assertEqual(out.count('sanboot --no-describe --drive 0x81 '+timed+' || goto error'), 1)
+        for bad in [URL, diag, '', timed+' && reboot', 'file:///boot.img']:
+            with self.assertRaises(ValueError):
+                menu.render(BASE, URL, [MAC], diag, bad)
+
     def test_untrusted_firmware_is_rejected(self):
         import media
         with tempfile.TemporaryDirectory() as tmp:

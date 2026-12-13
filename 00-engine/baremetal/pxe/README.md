@@ -57,6 +57,23 @@ done
 
 Inspect `frame.ppm` and `serial.txt` in each result directory. Expect CPU fault vector 6 at the UD2 offset and an empty queue with advancing polls followed by D06 timeout, respectively. Neither is a hardware inference test.
 
+## One-shot timed reset (optional, diagnostic only)
+
+For a machine whose display stops updating near D16 and has no accessible serial port, build `pxe-3060-timed` with the same input files and a **third** new `PXE_OUT` (default `build/rtx3060-timed.img`). Serve that image at its own restricted exact location. Add `--timed http://192.0.2.10:8081/rtx3060-timed.img` to the menu renderer alongside the other two URLs. Omit `--timed` to remove the entry. Never make this a default or unattended boot target.
+
+**Selecting `llm.asm - RTX 3060 (TIMED RESET)` intentionally requests one automatic system reset.** It is not a model session. Use a one-time UEFI boot and time from **`[D16] START TIMER NOW`** to the first reset sign (video loss or POST, not the OS login). A still picture after D16 is intentional. Do not select it again when the machine comes back.
+
+| Approximate elapsed time | Outcome of this probe only |
+| --- | --- |
+| 20 s | Received `GSP_INIT_DONE`, result zero. No M2 or inference test. |
+| 40 s | Received `GSP_INIT_DONE`, nonzero result. |
+| 60 s | No `GSP_INIT_DONE` by the 10 s deadline after D16. |
+| Missing marker, ambiguous timing or no restart by 75 s | Inconclusive. A stopped CPU, another error, lost video or an unsupported reset path can all prevent a readable result. |
+
+The EFI calibrates the timestamp counter using three firmware stalls before exit. It refuses to arm with an unreliable calibration. The first successful HS return anchors all timings; subsequent returns do not re-arm. After the marker, normal display and UART output are suppressed, not just hidden in the menu. This build does not attempt inference. The one reset write uses a recognized ACPI I/O reset register or the bounded legacy keyboard-controller path. It does not change boot order, write disks or install a persistent watchdog. Unexpected resets or time offsets from video recovery can be ambiguous.
+
+For isolated KVM tests use the same `probe.py` commands above with `reset-ok`, `reset-error`, and `reset-timeout`. These **VM-only** EFI fixtures enter the real post-HS path with synthetic R610 completions or empty rings, not an emulated NVIDIA GPU. QMP must report `guest-reset` within two seconds of the target time, and the two captured frames must match. Never deploy a fixture. Test real network media separately; the no-GPU path should stop short of D16 and must not initiate a timed reset.
+
 ## Serve and select
 
 1. Put the finished `.img` outside any public document root, readable only by the origin service. Adapt `nginx.conf.example` to your volume, listener and **reserved client IP**. The provided example uses documentation-only addresses. On ifupdown systems with a separate data volume see `nginx-order.conf.example`. Validate `nginx -t` before activation. Confirm HEAD returns the exact file length and a request for the last sector returns 206 with the right Content-Range. Verify access from other hosts is denied.

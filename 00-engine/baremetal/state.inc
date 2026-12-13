@@ -16,6 +16,14 @@ diag_polls: resd 1
 diag_events: resd 1
 diag_fault_active: resb 1
 diag_serial_dead: resb 1
+%ifdef PXE_TIMED
+reserve_align 8
+timed_hz: resq 1
+timed_start: resq 1
+timed_budget: resq 1
+timed_armed: resb 1
+timed_cf9: resb 1
+%endif
 %endif
 %endif
 system_table: resq 1

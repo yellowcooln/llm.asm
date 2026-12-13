@@ -100,6 +100,29 @@ discover_acpi:
     jne .advance
     cmp dword [rsi+4],116
     jb fail
+%ifdef PXE_TIMED
+    ; Honor only a declared chipset reset byte, never a general firmware address.
+    cmp dword [rsi+4],129
+    jb .timer
+    test dword [rsi+112],1<<10          ; RESET_REG_SUP
+    jz .timer
+    cmp word [rsi+116],0x0801           ; System I/O, 8 bits
+    jne .timer
+    cmp byte [rsi+118],0                ; bit offset
+    jne .timer
+    cmp byte [rsi+119],1                ; unspecified or byte access
+    ja .timer
+    cmp qword [rsi+120],0xcf9
+    jne .timer
+    mov al,[rsi+128]
+    cmp al,6
+    je .reset_byte
+    cmp al,0x0e
+    jne .timer
+.reset_byte:
+    mov [timed_cf9],al
+.timer:
+%endif
     cmp byte [rsi+91],4
     jne .pm1
     mov eax,[rsi+76]

@@ -38,6 +38,11 @@ efi_call:
     mov rax,%2
     call hex
 %endmacro
+%ifdef PXE_TIMED
+%ifndef PXE_DIAG
+    %error PXE_TIMED requires PXE_DIAG
+%endif
+%endif
 %ifdef PXE_DIAG
 %ifndef PXE_3060
     %error PXE_DIAG requires PXE_3060
@@ -179,6 +184,9 @@ entry:
     call scan_pci
     call read_bar_resources
     call report_pci
+%ifdef PXE_TIMED
+    call timed_calibrate                ; firmware Stall is legal only before exit
+%endif
     ; Allocate page tables before the final memory-map transaction.
     xor edi,edi
     mov esi,2
@@ -252,7 +260,18 @@ entry:
     call clear_screen
     mov byte [draw_enabled],1
     say console_ready
+%ifdef PXE_TIMED
+    pxe_step 01, "RTX 3060 TIMED RESET | one reboot only if D16 reached"
+    cmp qword [timed_hz],0
+    jne .clock_ok
+    say timed_bad_clock
+    jmp halt
+.clock_ok:
+    field timed_rate,[timed_hz]
+    call nl
+%else
     pxe_step 01, "RTX 3060 DIAGNOSTIC | GPU probe"
+%endif
 %ifndef QWEN35_ENGINE
     call net_stack_init
 %endif
@@ -521,6 +540,9 @@ check_model:
 %include "drivers/nvidia_ga10x/vbios_fwsec.asm"
 %include "drivers/nvidia_ga10x/gmmu_v2.asm"
 %include "drivers/nvidia_ga10x/ga10x_probe.inc"
+%ifdef PXE_TIMED
+%include "pxe/timed.inc"
+%endif
 %include "drivers/nvidia_ga10x/ga10x_m1.inc"
 %include "drivers/nvidia_ga10x/ga10x_m2.inc"
 %ifdef QWEN35_ENGINE

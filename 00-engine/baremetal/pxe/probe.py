@@ -10,6 +10,55 @@ import tempfile
 import time
 
 
+TIMED = {'reset-ok': 20, 'reset-error': 40, 'reset-timeout': 60}
+
+
+def timed_fixture(case, root, tmp, source):
+    # Enter at the real return site, not through the GPU handler. The test
+    # mutates only a private copy; there is no runtime override in loader.asm.
+    rel = 'drivers/nvidia_ga10x/ga10x_m1.inc'
+    m1 = (root/rel).read_text()
+    anchor = '    call m1_handle_load_exec_hs\n'
+    assert m1.count(anchor) == source.count(rel) == 1
+    (tmp/'probe_m1.inc').write_text(m1.replace(anchor, anchor+'.test_after_hs:\n'))
+    seed = ''
+    if case != 'reset-timeout':
+        # Synthetic R610 completion. Update the checksum for the result field
+        # changed from the request placeholder (-1). Exercise queue_push/pop.
+        value = 0 if case == 'reset-ok' else 1
+        seed = f"""
+    lea rdi,[gsp_tx_wire]
+    lea rsi,[gsp_tx_wire+48]
+    xor edx,edx
+    mov ecx,0x1001
+    xor r8d,r8d
+    xor r9d,r9d
+    call rpc_wire
+    mov dword [gsp_tx_wire+32],{value}
+    xor dword [gsp_tx_wire+8],{value ^ 0xffffffff}
+    mov rcx,rax
+    lea rdi,[gsp_mq_buf+0x41000]
+    lea rsi,[gsp_mq_buf+0x1000]
+    lea rdx,[gsp_tx_wire]
+    call queue_push
+    test eax,eax
+    jz halt
+"""
+    code = """
+    lea rdi,[gsp_mq_buf+0x1000]
+    call queue_init
+    lea rdi,[gsp_mq_buf+0x41000]
+    call queue_init
+""" + seed + """
+    rdtsc
+    shl rdx,32
+    or rax,rdx
+    mov r15,rax
+    jmp ga102_run_fwsec_frts.test_after_hs
+"""
+    return source.replace(rel, 'probe_m1.inc'), code
+
+
 def build(case, out):
     root = Path(__file__).resolve().parents[1]
     loader = (root/'loader.asm').read_text()
@@ -22,21 +71,74 @@ def build(case, out):
     call queue_init
     xor r14d,r14d
     jmp ga102_run_fwsec_frts.statq_ready'''
-    for anchor, replacement in [('    call load_qwen35_payloads', ''),
-                                ('    call gpu_probe', injection)]:
-        assert loader.count(anchor) == 1, anchor
-        loader = loader.replace(anchor, replacement)
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp)
+        if case in TIMED:
+            loader, injection = timed_fixture(case, root, p, loader)
+        for anchor, replacement in [('    call load_qwen35_payloads', ''),
+                                    ('    call gpu_probe', injection)]:
+            assert loader.count(anchor) == 1, anchor
+            loader = loader.replace(anchor, replacement)
         (p/'probe.asm').write_text(loader)
         (p/'pxe_manifest.inc').write_text('pxe_length: dq 0\npxe_offset: dq 0\npxe_sha: times 32 db 0\n')
         help_text = subprocess.check_output(['nasm', '-h'], text=True)
         flags = ['-w-' + w for w in ('reloc-abs-dword', 'reloc-abs-qword') if w in help_text]
+        if case in TIMED:
+            flags.append('-DPXE_TIMED')
         subprocess.run(['nasm', '-Wall', '-Werror', *flags, '-DQWEN35_ENGINE',
                         '-DGPU_TARGET_GA10X', '-DPXE_3060', '-DPXE_DIAG', '-I', str(p)+'/',
                         '-f', 'bin', p/'probe.asm', '-o', p/'probe.efi'], cwd=root, check=True)
         with out.open('xb') as f:
             f.write((p/'probe.efi').read_bytes())
+
+
+def check_reset(vm, monitor, serial, out, expected):
+    # -no-reboot makes a reset terminate *only* the disposable VM. Require
+    # the QMP reset reason, not just an exit or a message from the guest.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and vm.poll() is None:
+        if serial.exists() and b'[D16]' in serial.read_bytes():
+            break
+        time.sleep(.02)
+    start = time.monotonic()
+    marker = b'[D16] START TIMER NOW'
+    time.sleep(.25)
+    text = serial.read_bytes()
+    assert marker in text, text[-350:]
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(6)
+        s.connect(str(monitor))
+        f = s.makefile('rwb', buffering=0)
+        assert 'QMP' in json.loads(f.readline())
+
+        def request(name, **kwargs):
+            f.write(json.dumps(dict(execute=name, arguments=kwargs)).encode() + b'\n')
+            while True:
+                msg = json.loads(f.readline())
+                if 'error' in msg:
+                    raise RuntimeError(msg['error'])
+                if 'return' in msg:
+                    return
+
+        request('qmp_capabilities')
+        request('screendump', filename=str(out/'start.ppm'))
+        time.sleep(12)
+        request('screendump', filename=str(out/'quiet.ppm'))
+        assert (out/'start.ppm').read_bytes() == (out/'quiet.ppm').read_bytes()
+        while True:
+            remaining = start + expected + 4 - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('no reset')
+            s.settimeout(remaining)
+            event = json.loads(f.readline())
+            if event.get('event') == 'SHUTDOWN':
+                break
+        elapsed = time.monotonic() - start
+        print(f'{expected}s probe: {elapsed:.3f}s from D16; {event}', flush=True)
+        assert event['data']['reason'] == 'guest-reset'
+        assert abs(elapsed - expected) < 2
+        assert serial.read_bytes() == text
+        assert vm.wait(timeout=4) == 0
 
 
 def run(case, efi, code, variables, out):
@@ -58,6 +160,8 @@ def run(case, efi, code, variables, out):
             if case == 'fault' else ['[D01]', '[D06]', 'SQ wr=', 'CQ wr=', 'WAIT', 'TIMEOUT', 'GSP_INIT_DONE'])
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL) as vm:
         try:
+            if case in TIMED:
+                return check_reset(vm, monitor, serial, out, TIMED[case])
             limit = time.monotonic() + 35
             while vm.poll() is None and time.monotonic() < limit:
                 text = serial.read_text(errors='replace') if serial.exists() else ''
@@ -114,7 +218,7 @@ def run(case, efi, code, variables, out):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('case', choices=['fault', 'timeout'])
+    p.add_argument('case', choices=['fault', 'timeout', *TIMED])
     p.add_argument('efi', type=Path)
     p.add_argument('--run', nargs=3, type=Path, metavar=('CODE', 'VARS', 'NEW_DIR'))
     args = p.parse_args()

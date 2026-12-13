@@ -18,12 +18,16 @@ def remove(text):
     return clean
 
 
-def render(text, url, macs, diagnostic=None):
+def render(text, url, macs, diagnostic=None, timed=None):
     profiles = [('llm3060', 'UEFI, experimental', url)]
     if diagnostic is not None:
         if diagnostic == url:
             raise ValueError('diagnostics require a separate image')
         profiles.append(('llm3060diag', 'DIAGNOSTIC', diagnostic))
+    if timed is not None:
+        if any(timed == image for _, _, image in profiles):
+            raise ValueError('timed reset requires a separate image')
+        profiles.append(('llm3060timed', 'TIMED RESET', timed))
     for _, _, image in profiles:
         if not re.fullmatch(r'https?://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_./-]+\.img', image):
             raise ValueError('use a plain HTTP(S) image URL without credentials or iPXE commands')
@@ -41,10 +45,13 @@ def render(text, url, macs, diagnostic=None):
         items += ''.join(match + 'iseq ${netX/mac} ' + m +
                          ' && item ' + label + ' ${space} llm.asm - RTX 3060 (' + title + ') ||\n'
                          for m in clients)
+        notice = ('echo TIMED RESET: one automatic reboot 20/40/60 seconds after D16. No inference.'
+                  if label == 'llm3060timed' else
+                  'echo Starting llm.asm on the GA104 RTX 3060. Local console; network load may take minutes.')
         action += (f':{label}\n' + match + f'goto {label}check || goto main_menu\n:{label}check\n' +
                    ''.join('iseq ${netX/mac} ' + m + f' && goto {label}boot ||\n' for m in clients) +
                    f'goto main_menu\n:{label}boot\n'
-                   'echo Starting llm.asm on the GA104 RTX 3060. Local console; network load may take minutes.\n'
+                   f'{notice}\n'
                    'sanboot --no-describe --drive 0x81 ' + image + ' || goto error\n'
                    'goto main_menu\n')
     text = text.replace(item, item + BEGIN + items + END)
@@ -56,6 +63,7 @@ if __name__ == '__main__':
     parser.add_argument('base', type=Path)
     parser.add_argument('--image', required=True)
     parser.add_argument('--diagnostic', help='add a second gated entry using this image URL')
+    parser.add_argument('--timed', help='add the opt-in, auto-rebooting D16 probe URL')
     parser.add_argument('--mac', action='append', required=True)
     args = parser.parse_args()
-    sys.stdout.write(render(args.base.read_bytes().decode(), args.image, args.mac, args.diagnostic))
+    sys.stdout.write(render(args.base.read_bytes().decode(), args.image, args.mac, args.diagnostic, args.timed))
