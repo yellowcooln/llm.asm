@@ -40,6 +40,7 @@ class TestPXE(unittest.TestCase):
             self.assertEqual(text.count('sanboot '), 1)
             self.assertEqual(text.count('iseq ${netX/mac} '+MAC), 2)
             self.assertIn('Qwen3.5 - GPU inference', text)
+            self.assertIn('B benchmark, R reboot, S shutdown', text)
             self.assertNotIn('TIMED RESET', text)
             path.write_text(text)
             self.assertEqual(subprocess.check_output(cmd, text=True), text)

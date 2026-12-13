@@ -1112,7 +1112,13 @@ poweroff:
     mov cl,[slp_a]
     mov dx,[pm1a]
     call .sleep
+%ifdef PXE_QWEN_RUN
+    mov ecx,1000
+    call xk_mdelay
+    ret                                 ; S5 failed: retain local control
+%else
     jmp halt
+%endif
 .sleep:
     in ax,dx
     and ax,0xc3ff

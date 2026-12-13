@@ -131,7 +131,12 @@ diag_stop:
     jz halt
     call puts
     call diag_queue
+%ifdef PXE_QWEN_RUN
+    mov byte [pxe_can_bench],0
+    jmp pxe_controls
+%else
     jmp halt
+%endif
 
 d_fault: db `*** CPU FAULT | RTX 3060 DIAGNOSTIC | HALTED ***\r\n`,0
 d_rva: db ' RVA=',0

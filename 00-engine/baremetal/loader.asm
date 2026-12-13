@@ -49,6 +49,11 @@ efi_call:
     %error inference must not enter the timed reset path
 %endif
 %endif
+%ifdef PXE_QWEN_RUN
+    %define PXE_CLOCK 1
+%elifdef PXE_TIMED
+    %define PXE_CLOCK 1
+%endif
 %ifdef PXE_M2_TIMED
 %ifndef PXE_TIMED
     %error PXE_M2_TIMED requires PXE_TIMED
@@ -200,7 +205,26 @@ entry:
     call scan_pci
     call read_bar_resources
     call report_pci
-%ifdef PXE_TIMED
+%ifdef PXE_QWEN_RUN
+    ; A separate identity-mapped DMA arena, outside the engine alias.
+    cmp dword [xhci_count],1
+    jne .no_usb
+    mov eax,0xffffffff
+    mov [xhci_dma_pa],rax
+    mov edi,1                           ; AllocateMaxAddress
+    mov esi,2                           ; EfiLoaderData
+    mov edx,64
+    lea rcx,[xhci_dma_pa]
+    boot_call 40
+    test rax,rax
+    jnz .bad_usb
+    cmp qword [xhci_dma_pa],0x2400000
+    jae .no_usb
+.bad_usb:
+    mov qword [xhci_dma_pa],0
+.no_usb:
+%endif
+%ifdef PXE_CLOCK
     call timed_calibrate                ; firmware Stall is legal only before exit
 %endif
     ; Allocate page tables before the final memory-map transaction.
@@ -570,7 +594,12 @@ check_model:
 %include "drivers/nvidia_ga10x/vbios_fwsec.asm"
 %include "drivers/nvidia_ga10x/gmmu_v2.asm"
 %include "drivers/nvidia_ga10x/ga10x_probe.inc"
-%ifdef PXE_TIMED
+%ifdef PXE_QWEN_RUN
+%include "drivers/usb_xhci/xhci_kbd.inc"
+%include "pxe/controls.inc"
+%include "pxe/bench.inc"
+%endif
+%ifdef PXE_CLOCK
 %include "pxe/timed.inc"
 %endif
 %include "drivers/nvidia_ga10x/ga10x_m1.inc"

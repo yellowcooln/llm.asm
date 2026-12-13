@@ -56,6 +56,7 @@ timed_calibrate:
     pop rbx
     ret
 
+%ifdef PXE_TIMED
 timed_arm:
     cmp byte [timed_armed],0            ; a repeated HS event cannot restart time
     jne .done
@@ -161,3 +162,4 @@ timed_finish:
 timed_bad_clock: db `Unreliable clock; NOT ARMED. No reset.\r\n`,0
 timed_rate: db `TSC Hz (hex)=`,0
 timed_unarmed: db `GSP_INIT_DONE before D16; NOT ARMED. No reset.\r\n`,0
+%endif

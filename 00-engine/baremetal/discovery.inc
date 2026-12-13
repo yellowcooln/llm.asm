@@ -100,7 +100,7 @@ discover_acpi:
     jne .advance
     cmp dword [rsi+4],116
     jb fail
-%ifdef PXE_TIMED
+%ifdef PXE_CLOCK
     ; Honor only a declared chipset reset byte, never a general firmware address.
     cmp dword [rsi+4],129
     jb .timer
@@ -130,6 +130,15 @@ discover_acpi:
     ja .pm1
     mov [timer_port],ax
 .pm1:
+%ifdef PXE_QWEN_RUN
+    ; Offer only classic PM1 I/O shutdown on supported FADTs.
+    test dword [rsi+112],1<<20
+    jnz .advance
+    cmp byte [rsi+89],2
+    jne .advance
+    cmp dword [rsi+68],65535
+    ja .advance
+%endif
     mov eax,[rsi+64]
     cmp eax,65535
     ja fail
@@ -256,6 +265,28 @@ scan_pci:
     mov [net_ecam],rsi
     mov [net_pci_record],rdi
 .record:
+%ifdef PXE_QWEN_RUN
+    ; Only the direct X370 USB host or the disposable qemu-xhci, never
+    ; take ownership of an arbitrary sibling controller. Select one.
+    cmp dword [xhci_count],0
+    jne .usb_done
+    mov eax,[rsi+8]
+    shr eax,8
+    cmp eax,0x0c0330
+    jne .usb_done
+    cmp dword [rsi],0x43b91022
+    je .usb_host
+    cmp dword [rsi],0x000d1b36
+    jne .usb_done
+.usb_host:
+    mov [xhci_ecam],rsi
+    mov eax,[pci_count]
+    dec eax
+    shl eax,6
+    mov [xhci_index],eax
+    mov dword [xhci_count],1
+.usb_done:
+%endif
     mov ax,[r13+8]
     mov [rdi+2],ax
     mov [rdi+1],r14b

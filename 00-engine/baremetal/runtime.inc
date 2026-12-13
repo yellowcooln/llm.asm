@@ -367,6 +367,30 @@ build_tables:
     mov r9d,UC_BITS
     call map_pages
 .no_net_ecam:
+%ifdef PXE_QWEN_RUN
+    cmp qword [xhci_dma_pa],0
+    je .no_xhci
+    mov eax,[xhci_index]
+    lea rdx,[bar_lengths]
+    mov rcx,[rdx+rax+8]
+    cmp rcx,0x1000
+    jb .bad_xhci
+    mov [xhci_size],rcx
+    lea rdx,[pci_list]
+    mov rax,[rdx+rax+8]
+    test eax,4095
+    jnz .bad_xhci
+    mov [xhci_bar0],rax
+    mov rdi,[xhci_ecam]
+    mov rsi,rdi
+    mov r8d,1
+    mov r9d,UC_BITS
+    call map_pages
+    jmp .no_xhci
+.bad_xhci:
+    mov qword [xhci_dma_pa],0
+.no_xhci:
+%endif
     mov rdi,[fb]
     mov r8,[fb_size]
     add r8,rdi

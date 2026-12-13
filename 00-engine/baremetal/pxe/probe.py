@@ -39,9 +39,16 @@ qtest_info:
     mov qword [rdi+104],100
     mov qword [rdi+24],2048
     mov dword [rdi+52],99
+    ret
 qtest_noop:
+    mov qword [llm_info_cur+16],0
     ret
 qtest_encode:
+    cmp ecx,256
+    jne .smoke
+    mov eax,128
+    ret
+.smoke:
     mov eax,5
     ret
 qtest_piece:

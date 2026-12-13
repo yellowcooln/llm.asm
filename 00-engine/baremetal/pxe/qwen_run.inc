@@ -114,9 +114,10 @@ pxe_complete:
     mov eax,r13d
     call print_dec
     call nl
-    pxe_step 24, "DECODE COMPLETE | output held until manual reset"
+    pxe_step 24, "DECODE COMPLETE | result held"
     sfence
-    jmp halt
+    mov byte [pxe_can_bench],1
+    jmp pxe_controls
 .bad:
     call nl
     say qrun_invalid

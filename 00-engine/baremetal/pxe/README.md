@@ -2,7 +2,7 @@
 
 Experimental **x86-64 UEFI** profile for the **GA104 GeForce RTX 3060 12 GB, `10de:2487`**. This is not the GA106 model or the 3060 Ti. The profile has its own one-entry PCI table: it will not initialize a different card on a mixed system. This does not implement multi-GPU inference.
 
-## One-shot GPU inference (no reboot)
+## GPU inference, USB controls and benchmark
 
 Use `make pxe-3060-qwen NVIDIA=/path/to/r610 FIRMWARE=/path/to/gsp_ga10x.bin GGUF=/path/to/qwen35.gguf` from `00-engine/baremetal`. The default output is `build/rtx3060-qwen.img`. This is a separate SM86 payload (`qwen35/build/pxe-run/`); do not mix it with the interactive engine. Use the trusted Qwen3.5-9B Q5_K_M GGUF, not a split file. A SHA check verifies transfer, not model trust. Use this single entry in place of the older profiles:
 
@@ -18,7 +18,19 @@ After model verification, M1 and the M2 compute/readback check, **D20** starts t
 - **D23**: greedy head and up to 15 subsequent decode steps. Output is a single-line ASCII preview (other bytes replaced by spaces), followed by the actual generated token IDs and count. The prompt is not model output.
 - **D24**: a nonempty completion reached EOS or 16 tokens. Check the text and IDs for plausibility; the marker alone does not validate model quality, performance or numerical parity. A missing GPU, invalid ID, empty result, failed engine or inconsistent context position cannot produce D24.
 
-The profile bypasses OS commands, keyboard input and networking after the loader. **It deliberately holds the result (or error) on screen**. There is no timer or automatic restart. After collecting evidence, manually reset the machine to return to its normal boot. Use only on a dedicated test host. No disk writes or firmware variable changes are needed. Neither an OVMF boot without a GPU nor a test callback is evidence of real inference.
+The profile bypasses the OS shell and networking after the loader. **Wait for `USB keyboard ready` after D24.** Use the PiKVM keyboard or a boot-protocol USB keyboard directly on the X370 chipset controller. Tap keys separately (release between presses). `R` then `Y` requests a restart. `S` then `Y` requests ACPI S5 if offered. Esc or another non-Y command cancels. No timer or automatic restart. No OS shutdown runs because Debian is not running. No disk writes or firmware-variable changes are needed. These controls are also available on ordinary diagnostic stops but not early boot failures, CPU faults or hard hangs.
+
+Use only on a dedicated test host: controller initialization resets devices on that xHCI controller. Only the first eligible controller (AMD `1022:43b9` or qemu-xhci) and directly attached boot keyboards are supported. No hotplug, hubs or chat shell. COM1 (115200 8N1) is an alternative if physically connected. A PiKVM composite device uses the HID keyboard interface, not its mouse or storage interfaces.
+
+### B: controlled benchmark
+
+After a successful smoke decode, `B` runs one unreported warm-up and three measurements. Read the results before exiting. Each starts with cleared state and the same 128-token raw count prefix (see `pxe/bench.inc`), FP16 KV, 2048 context. Require the same prompt ID checksum (`F965DC59` on Qwen3.5-9B Q5_K_M). No tokenization, loading, printing or network time in the timed region. The clock is calibrated against UEFI Stall; an inconsistent clock disables `B` without disabling power commands.
+
+- First token: prefill through first greedy head, in microseconds. PP128 = 128 divided by this interval in seconds, **including the first head**.
+- TG63: the following 63 greedy steps per second; 64 new tokens total. Initial EOS or a truncated sample is not reported as a completed trial. IDs are a compact 32-bit comparison aid, not a cryptographic guarantee: start at 2166136261, XOR each whole token ID then multiply by 16777619 modulo 2^32.
+- Compare like-for-like warmed samples, not transfer time. A CUDA implementation on Linux is a separate runtime, not a measure of OS overhead in isolation.
+
+For isolated QMP controls testing build `qwen-limit` and `qwen-invalid` with `pxe/probe.py` after building the payload. Run `python3 pxe/controls_test.py CASE FIXTURE.efi NEW_DIR --code OVMF_CODE.fd --vars OVMF_VARS.fd` using `bench`, `off`, `reset` or `absent` with the limit fixture and `error` with the invalid fixture. These boots use artificial callbacks and synthetic IDs; **never use their rates as GPU measurements or publish their media**.
 
 ## What boots
 

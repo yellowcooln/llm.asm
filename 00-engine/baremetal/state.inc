@@ -16,7 +16,31 @@ diag_polls: resd 1
 diag_events: resd 1
 diag_fault_active: resb 1
 diag_serial_dead: resb 1
-%ifdef PXE_TIMED
+%ifdef PXE_QWEN_RUN
+reserve_align 8
+xhci_dma_pa: resq 1
+xhci_ecam: resq 1
+xhci_bar0: resq 1
+xhci_size: resq 1
+xhci_count: resd 1
+xhci_index: resd 1
+xhci_kbuf_head: resd 1
+xhci_kbuf_tail: resd 1
+xhci_kbuf: resb 64
+xhci_prev_rep: resb 8
+xhci_mods: resb 1
+xhci_active: resb 1
+pxe_pending: resb 1
+pxe_can_bench: resb 1
+reserve_align 8
+bench_start_tsc: resq 1
+bench_first_tsc: resq 1
+bench_ttft_ticks: resq 1
+bench_decode_ticks: resq 1
+bench_input: resd 256
+bench_output: resd 64
+%endif
+%ifdef PXE_CLOCK
 reserve_align 8
 timed_hz: resq 1
 timed_start: resq 1
