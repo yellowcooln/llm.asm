@@ -38,6 +38,17 @@ efi_call:
     mov rax,%2
     call hex
 %endmacro
+%ifdef PXE_QWEN_RUN
+%ifndef PXE_DIAG
+    %error PXE_QWEN_RUN requires PXE_DIAG
+%endif
+%ifndef QWEN35_ENGINE
+    %error PXE_QWEN_RUN requires QWEN35_ENGINE
+%endif
+%ifdef PXE_TIMED
+    %error inference must not enter the timed reset path
+%endif
+%endif
 %ifdef PXE_M2_TIMED
 %ifndef PXE_TIMED
     %error PXE_M2_TIMED requires PXE_TIMED
@@ -278,6 +289,8 @@ entry:
 .clock_ok:
     field timed_rate,[timed_hz]
     call nl
+%elifdef PXE_QWEN_RUN
+    pxe_step 01, "RTX 3060 | Qwen3.5 GPU inference | no automatic reset"
 %else
     pxe_step 01, "RTX 3060 DIAGNOSTIC | GPU probe"
 %endif
@@ -285,6 +298,10 @@ entry:
     call net_stack_init
 %endif
     call gpu_probe
+%ifdef PXE_QWEN_RUN
+    ; A missing GPU or failed engine must not fall through to the network/shell.
+    jmp diag_stop
+%endif
     cmp byte [net_up],0
     jne .enter_shell
     call net_stack_init
@@ -535,6 +552,10 @@ check_model:
 %include "hal/net_ops.inc"
 %ifdef QWEN35_ENGINE
 %include "hal/llm_ops.inc"
+%ifdef PXE_QWEN_RUN
+%include "pxe/display.inc"
+%include "pxe/qwen_run.inc"
+%endif
 %include "os/theme.inc"
 %endif
 %include "drivers/net_e1000/e1000.inc"

@@ -18,6 +18,57 @@ M2 = {'m2-ok': 30, 'm2-gsp': 50, 'm2-timeout': 50, 'm2-setup': 70,
 TIMED.update(M2)
 
 
+QWEN = {'qwen-limit': 16, 'qwen-eos': 1, 'qwen-empty': 0, 'qwen-invalid': 0, 'qwen-stale': 0}
+
+
+def qwen_fixture(case):
+    # VM only. No GPU or weights. Drive the real decoder loop and GOP with
+    # deliberately synthetic callbacks. No test hooks in the live loader.
+    first = {'qwen-invalid': 100, 'qwen-empty': 99}.get(case, 42)
+    next_id = 99 if case == 'qwen-eos' else 42
+    advance = 'nop' if case == 'qwen-stale' else 'inc qword [llm_info_cur+16]'
+    callbacks = ['noop', 'encode', 'piece', 'prefill', 'first', 'step', 'noop', 'info']
+    setup = ''.join(f'    lea rax,[qtest_{fn}]\n    mov [llm_ops_table+{i*8}],rax\n'
+                    for i, fn in enumerate(callbacks))
+    return setup + f"""
+    call clear_screen
+    mov byte [font_scale],2
+    pxe_step 20, "VM FIXTURE | synthetic tokens, no GPU"
+    jmp pxe_complete
+qtest_info:
+    mov qword [rdi+104],100
+    mov qword [rdi+24],2048
+    mov dword [rdi+52],99
+qtest_noop:
+    ret
+qtest_encode:
+    mov eax,5
+    ret
+qtest_piece:
+    cmp edi,42
+    jne qtest_trap
+    lea rax,[qtest_text]
+    mov edx,1
+    ret
+qtest_prefill:
+    mov [llm_info_cur+16],rsi
+    ret
+qtest_first:
+    mov eax,{first}
+    ret
+qtest_step:
+    cmp edi,42
+    jne qtest_trap
+    {advance}
+    mov eax,{next_id}
+    ret
+qtest_trap:
+    ud2
+qtest_text: db 'x'
+qtest_unreachable:
+"""
+
+
 def m2_fixture(case, root, tmp, source):
     # VM ONLY: keep the real M1 and M2 call/return frames. Skip GPU MMIO,
     # enter the actual post-HS poll, exercise real error exits or the entire
@@ -143,6 +194,8 @@ def build(case, out):
         p = Path(tmp)
         if case in TIMED:
             loader, injection = timed_fixture(case, root, p, loader)
+        if case in QWEN:
+            injection = qwen_fixture(case)
         for anchor, replacement in [('    call load_qwen35_payloads', ''),
                                     ('    call gpu_probe', injection)]:
             assert loader.count(anchor) == 1, anchor
@@ -155,6 +208,8 @@ def build(case, out):
             flags.append('-DPXE_TIMED')
         if case in M2:
             flags.append('-DPXE_M2_TIMED')
+        if case in QWEN:
+            flags.append('-DPXE_QWEN_RUN')
         subprocess.run(['nasm', '-Wall', '-Werror', *flags, '-DQWEN35_ENGINE',
                         '-DGPU_TARGET_GA10X', '-DPXE_3060', '-DPXE_DIAG', '-I', str(p)+'/',
                         '-f', 'bin', p/'probe.asm', '-o', p/'probe.efi'], cwd=root, check=True)
@@ -230,6 +285,14 @@ def run(case, efi, code, variables, out):
            '-drive', 'if=virtio,format=raw,readonly=on,file=fat:ro:'+str(fat)]
     want = (['[D01]', 'CPU FAULT', 'vector=0000000000000006', 'RIP=', 'RVA=', 'CR2=']
             if case == 'fault' else ['[D01]', '[D06]', 'SQ wr=', 'CQ wr=', 'WAIT', 'TIMEOUT', 'GSP_INIT_DONE'])
+    if case in QWEN:
+        count = QWEN[case]
+        want = ['VM FIXTURE', '[D21]', '[D22]', '[D23]']
+        if count:
+            want += ['Model: ' + 'x'*count, 'Generated IDs:' + ' 42'*count,
+                     'New tokens: ' + str(count), '[D24] DECODE COMPLETE']
+        else:
+            want += ['DIAG STOP | last step: [D23]']
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL) as vm:
         try:
             if case in TIMED:
@@ -237,7 +300,7 @@ def run(case, efi, code, variables, out):
             limit = time.monotonic() + 35
             while vm.poll() is None and time.monotonic() < limit:
                 text = serial.read_text(errors='replace') if serial.exists() else ''
-                if ('DIAG STOP' in text or 'CPU FAULT' in text or
+                if ('DIAG STOP' in text or 'CPU FAULT' in text or '[D24] DECODE COMPLETE' in text or
                         ('exception vector=' in text and ' error=' in text)):
                     break
                 time.sleep(.15)
@@ -270,7 +333,12 @@ def run(case, efi, code, variables, out):
             assert len(ppm[3]) == width*height*3
             rows = [ppm[3][y*width*3:(y+1)*width*3] for y in range(height)]
             assert sum(b'\xff\xff\xff' in row for row in rows) >= 24, 'missing GOP output'
-            if case == 'timeout':
+            if case in QWEN:
+                assert 'CPU FAULT' not in text and 'exception vector=' not in text
+                assert ('[D24]' in text) == bool(count)
+                assert ('DIAG STOP' in text) == (not count)
+                assert 'START TIMER NOW' not in text
+            elif case == 'timeout':
                 assert 'exception vector=' not in text and 'CPU FAULT' not in text
                 counts = [int(i, 16) for i in re.findall(r'polls=([0-9A-Fa-f]+)', text)]
                 assert len(counts) > 1 and counts[-1] > counts[0]
@@ -290,7 +358,7 @@ def run(case, efi, code, variables, out):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('case', choices=['fault', 'timeout', *TIMED])
+    p.add_argument('case', choices=['fault', 'timeout', *TIMED, *QWEN])
     p.add_argument('efi', type=Path)
     p.add_argument('--run', nargs=3, type=Path, metavar=('CODE', 'VARS', 'NEW_DIR'))
     args = p.parse_args()

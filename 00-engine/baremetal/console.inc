@@ -773,6 +773,9 @@ read_line_dual:
     pop rbx
     ret
 puts:
+%ifdef PXE_QWEN_RUN
+    call pxe_fb_restore
+%endif
     push rdi
 .loop:
     mov al,[rdi]

@@ -32,8 +32,8 @@ $(BUILD)/tokenizer.o: $(SHARED)/tokenizer.asm $(SHARED)/constants.inc Makefile |
 $(BUILD)/pretok.o: $(SHARED)/pretok.asm $(SHARED)/unicode.inc | $(BUILD)
 	(cd $(SHARED) && nasm -Werror -f elf64 -o $(CURDIR)/$@ pretok.asm)
 
-$(BUILD)/bm_qwen35_main.o: bm_qwen35_main.asm $(wildcard $(QWEN35)/host_*.asm $(QWEN35)/gguf_*.asm) | $(BUILD)
-	$(ASM) -o $@ $<
+$(BUILD)/bm_qwen35_main.o: bm_qwen35_main.asm Makefile $(wildcard $(QWEN35)/host_*.asm $(QWEN35)/gguf_*.asm) | $(BUILD)
+	$(ASM) $(ENGINE_DEFS) -o $@ $<
 
 $(BUILD)/qwen35_bm.elf: bm_qwen35.ld $(BUILD)/bm_qwen35_main.o $(BUILD)/kernels.o $(BUILD)/math.o $(BUILD)/tokenizer.o $(BUILD)/pretok.o
 	ld -static -nostdlib -z noexecstack -T bm_qwen35.ld -o $@ $(BUILD)/bm_qwen35_main.o $(BUILD)/kernels.o $(BUILD)/math.o $(BUILD)/tokenizer.o $(BUILD)/pretok.o

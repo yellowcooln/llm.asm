@@ -98,6 +98,14 @@ gpu_ecam: resq 1
 gpu_pci_record: resq 1
 gpu_bar0: resq 1
 gpu_bar1: resq 1
+%ifdef PXE_QWEN_RUN
+pxe_saved_vreg: resd 1
+pxe_saved_pbus: resd 1
+pxe_fb_rebinds: resd 1
+pxe_fb_watch: resd 1
+pxe_input_ids: resd 128
+pxe_output_ids: resd 16
+%endif
 gpu_bar3: resq 1
 gpu_pci_id: resd 1
 resd 1

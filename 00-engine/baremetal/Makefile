@@ -68,7 +68,14 @@ iso: build/BOOTX64_QWEN35.EFI
 
 # Dedicated GA104 network disk: the ordinary MODEL.DAT fixture is not used.
 PXE_OUT ?= build/rtx3060.img
-.PHONY: pxe-3060 pxe-3060-diag pxe-3060-timed pxe-3060-m2
+.PHONY: pxe-3060 pxe-3060-diag pxe-3060-timed pxe-3060-m2 pxe-3060-qwen
+pxe-3060-qwen: PXE_OUT = build/rtx3060-qwen.img
+pxe-3060-qwen: private override PXE_MODE = --qwen-run
+pxe-3060-qwen: pxe-qwen-engine
+.PHONY: pxe-qwen-engine
+pxe-qwen-engine:
+	@test "$(TARGET)" = nvidia-ga10x && test "$(KERNEL_DIR)" = sm86 || exit 1
+	$(MAKE) -C qwen35 GPU_ISA=sm86 BUILD=build/pxe-run ENGINE_DEFS=-DPXE_QWEN_RUN
 pxe-3060-diag: PXE_OUT = build/rtx3060-diag.img
 pxe-3060-timed: PXE_OUT = build/rtx3060-timed.img
 pxe-3060-m2: PXE_OUT = build/rtx3060-m2.img
@@ -76,7 +83,8 @@ pxe-3060-m2: private override PXE_MODE = --m2-timed
 pxe-3060-timed: private override PXE_MODE = --timed
 pxe-3060-diag: private override PXE_MODE = --diagnostic
 pxe-3060: private override PXE_MODE =
-pxe-3060 pxe-3060-diag pxe-3060-timed pxe-3060-m2: qwen35/build/qwen35_bm.bin | build
+pxe-3060 pxe-3060-diag pxe-3060-timed pxe-3060-m2: qwen35/build/qwen35_bm.bin
+pxe-3060 pxe-3060-diag pxe-3060-timed pxe-3060-m2 pxe-3060-qwen: | build
 	@test "$(TARGET)" = nvidia-ga10x && test -n "$(GGUF)" || { echo "Use TARGET=nvidia-ga10x GGUF=/path/to/qwen35.gguf"; exit 1; }
 	python3 tests/extract_ga102_blobs.py "$(NVIDIA)" build/pxe_ga102.inc GA102
 	python3 pxe/media.py $(PXE_MODE) --firmware "$(FIRMWARE)" --model "$(GGUF)" --output "$(PXE_OUT)"

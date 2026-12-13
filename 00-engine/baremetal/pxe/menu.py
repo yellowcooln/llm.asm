@@ -18,8 +18,11 @@ def remove(text):
     return clean
 
 
-def render(text, url, macs, diagnostic=None, timed=None, m2_timed=None):
-    profiles = [('llm3060', 'UEFI, experimental', url)]
+def render(text, url, macs, diagnostic=None, timed=None, m2_timed=None, qwen_only=False):
+    if qwen_only and any(v is not None for v in (diagnostic, timed, m2_timed)):
+        raise ValueError('Qwen-only menu cannot include diagnostics')
+    profiles = [('llm3060q', 'Qwen3.5 - GPU inference', url)] if qwen_only else [
+        ('llm3060', 'UEFI, experimental', url)]
     if diagnostic is not None:
         if diagnostic == url:
             raise ValueError('diagnostics require a separate image')
@@ -49,7 +52,9 @@ def render(text, url, macs, diagnostic=None, timed=None, m2_timed=None):
         items += ''.join(match + 'iseq ${netX/mac} ' + m +
                          ' && item ' + label + ' ${space} llm.asm - RTX 3060 (' + title + ') ||\n'
                          for m in clients)
-        if label == 'llm3060m2':
+        if label == 'llm3060q':
+            notice = 'echo Qwen3.5 GPU inference: one prompt. Output stays on screen. No automatic reboot.'
+        elif label == 'llm3060m2':
             notice = 'echo M2 TIMED RESET: one automatic reboot 30/50/70/90/110 seconds after D16. No inference.'
         elif label == 'llm3060timed':
             notice = 'echo TIMED RESET: one automatic reboot 20/40/60 seconds after D16. No inference.'
@@ -69,10 +74,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('base', type=Path)
     parser.add_argument('--image', required=True)
+    parser.add_argument('--qwen-only', action='store_true', help='replace managed entries with one inference image')
     parser.add_argument('--diagnostic', help='add a second gated entry using this image URL')
     parser.add_argument('--timed', help='add the opt-in, auto-rebooting D16 probe URL')
     parser.add_argument('--m2-timed', help='optional auto-rebooting compute/VRAM test URL')
     parser.add_argument('--mac', action='append', required=True)
     args = parser.parse_args()
-    sys.stdout.write(render(args.base.read_bytes().decode(), args.image, args.mac,
-                            args.diagnostic, args.timed, args.m2_timed))
+    try:
+        sys.stdout.write(render(args.base.read_bytes().decode(), args.image, args.mac,
+                                args.diagnostic, args.timed, args.m2_timed, args.qwen_only))
+    except ValueError as exc:
+        parser.error(str(exc))

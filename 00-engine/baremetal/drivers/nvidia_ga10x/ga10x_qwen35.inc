@@ -458,6 +458,14 @@ ga102_run_qwen35:
     mov rax,[q35_ple_size]
     mov [rbx+232],rax                   ; ENV_PLE_SIZE
 
+%ifdef PXE_QWEN_RUN
+    ; Dedicated local-only entry: do not initialize a NIC or run OS/tool handlers.
+    lea rax,[pxe_no_net]
+    mov [rbx+184],rax                  ; ENV_NET_POLL_RX during prefill
+    mov [rbx+200],rax                  ; ENV_NET_INIT
+    lea rax,[pxe_complete]
+    mov [rbx+216],rax                  ; ENV_OS_RUN (after graph allocation)
+%endif
     ; Jump into Qwen3.5 bare-metal engine at VA 0x400000!
     mov rdi,rbx
     mov eax,0x400000

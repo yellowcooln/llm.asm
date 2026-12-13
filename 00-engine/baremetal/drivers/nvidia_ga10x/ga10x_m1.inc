@@ -1149,6 +1149,12 @@ ga102_run_fwsec_frts:
 %ifdef PXE_TIMED
     jmp timed_result                    ; only the M2 variant may continue to compute
 %endif
+%ifdef PXE_QWEN_RUN
+    cmp dword [gsp_rx_wire+16+R610_RPC.version],RPC_VERSION
+    jne diag_stop
+    cmp dword [gsp_rx_wire+16+R610_RPC.signature],RPC_SIGNATURE
+    jne diag_stop
+%endif
     pxe_step 17, "GSP_INIT_DONE | checking result"
     say k_m1_init_done
     mov esi,[gsp_rx_wire+16+16]

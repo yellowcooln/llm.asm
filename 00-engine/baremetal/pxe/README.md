@@ -2,6 +2,24 @@
 
 Experimental **x86-64 UEFI** profile for the **GA104 GeForce RTX 3060 12 GB, `10de:2487`**. This is not the GA106 model or the 3060 Ti. The profile has its own one-entry PCI table: it will not initialize a different card on a mixed system. This does not implement multi-GPU inference.
 
+## One-shot GPU inference (no reboot)
+
+Use `make pxe-3060-qwen NVIDIA=/path/to/r610 FIRMWARE=/path/to/gsp_ga10x.bin GGUF=/path/to/qwen35.gguf` from `00-engine/baremetal`. The default output is `build/rtx3060-qwen.img`. This is a separate SM86 payload (`qwen35/build/pxe-run/`); do not mix it with the interactive engine. Use the trusted Qwen3.5-9B Q5_K_M GGUF, not a split file. A SHA check verifies transfer, not model trust. Use this single entry in place of the older profiles:
+
+```sh
+python3 pxe/menu.py menu.before --qwen-only --image http://192.0.2.10:8081/rtx3060-qwen.img --mac 52:54:00:01:23:45 > menu.candidate
+```
+
+Change **both** the HTTP location and its alias in `nginx.conf.example` to match the new image. Keep the target-only ACL and the existing default boot. The renderer replaces only the two marked blocks; do not combine `--qwen-only` with any diagnostic URL. The older build targets remain available for recovery, not as required live entries.
+
+After model verification, M1 and the M2 compute/readback check, **D20** starts the Qwen engine. A guarded BAR1 framebuffer recovery (adapted from upstream `2949357e5a56a8aad938949e3c0ae8f8b64d9290`, tested upstream on another GPU) addresses the single-display GSP handoff. No display recovery is attempted for an unrelated GOP owner or an out-of-range aperture. COM1 remains a second output. A still picture does not prove an engine hang.
+
+- **D21**: graph initialized; **D22**: prefilling the raw completion prefix `The capital of France is` with a 2,048-token context.
+- **D23**: greedy head and up to 15 subsequent decode steps. Output is a single-line ASCII preview (other bytes replaced by spaces), followed by the actual generated token IDs and count. The prompt is not model output.
+- **D24**: a nonempty completion reached EOS or 16 tokens. Check the text and IDs for plausibility; the marker alone does not validate model quality, performance or numerical parity. A missing GPU, invalid ID, empty result, failed engine or inconsistent context position cannot produce D24.
+
+The profile bypasses OS commands, keyboard input and networking after the loader. **It deliberately holds the result (or error) on screen**. There is no timer or automatic restart. After collecting evidence, manually reset the machine to return to its normal boot. Use only on a dedicated test host. No disk writes or firmware variable changes are needed. Neither an OVMF boot without a GPU nor a test callback is evidence of real inference.
+
 ## What boots
 
 `make pxe-3060` creates a network disk, **not** a Linux initrd or a CD ISO. [iPXE HTTP SAN](https://ipxe.org/sanuri#http) exposes the image as a 512-byte-sector disk. It reads `EFI/BOOT/BOOTX64.EFI` and `GSP.DAT` from a 104 MiB FAT32 filesystem. The single GGUF follows that filesystem, padded to a sector at the end. No FAT file over 4 GiB or legacy `MODEL.DAT` is needed.

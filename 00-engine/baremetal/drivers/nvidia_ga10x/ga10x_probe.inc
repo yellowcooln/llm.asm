@@ -82,6 +82,9 @@ gpu_probe:
 
 .bar0_regs:
     mov r14,[gpu_bar0]
+%ifdef PXE_QWEN_RUN
+    call pxe_fb_snapshot
+%endif
     show64 k_gpu_bar0,r14
     show64 k_gpu_bar1,[gpu_bar1]
     show64 k_gpu_bar3,[gpu_bar3]
@@ -197,6 +200,13 @@ gpu_probe:
     jz diag_stop
 %else
     jz .done
+%endif
+%ifdef PXE_QWEN_RUN
+    call pxe_fb_restore
+    call clear_screen
+    mov byte [font_scale],2
+    mov dword [cursor_x],16
+    mov dword [cursor_y],16
 %endif
     pxe_step 20, "M2 passed | starting Qwen"
 %ifdef QWEN35_ENGINE

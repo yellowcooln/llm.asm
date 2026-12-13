@@ -217,6 +217,9 @@ bm_qwen35_entry:
 .ctx_floor:
     mov ecx,2048
 .ctx_pick:
+%ifdef PXE_QWEN_RUN
+    mov ecx,2048                      ; short, bounded proof; conserve VRAM on a 12 GiB card
+%endif
     mov [max_seq],rcx
     mov rax,[kvwidth]
     imul rax,rcx
@@ -655,6 +658,10 @@ bm_llm_get_info:
     mov [rdi+LLM_INFO_TOK_TR_OPEN],eax
     mov eax,[bm_tok_tr_close]
     mov [rdi+LLM_INFO_TOK_TR_CLOSE],eax
+%ifdef PXE_QWEN_RUN
+    mov rax,[vsize]                   ; actual tokenizer size, not a hard-coded model ID
+    mov [rdi+104],rax                 ; LLM_INFO_VOCAB in the paired PXE loader
+%endif
     ret
 
 bm_prefill_ids:

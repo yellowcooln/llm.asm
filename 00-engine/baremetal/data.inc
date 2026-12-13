@@ -360,7 +360,11 @@ k_tui_foot_r:  db `/clear /think /stats /net /help /reboot /shutdown`,0
 %include "os/os_data.inc"
 align 256, db 0
 q35_engine_bin:
+%ifdef PXE_QWEN_RUN
+    incbin "qwen35/build/pxe-run/qwen35_bm.bin"
+%else
     incbin "qwen35/build/qwen35_bm.bin"
+%endif
 q35_engine_bin_end:
 Q35_ENGINE_BIN_SIZE equ (q35_engine_bin_end - q35_engine_bin)
 %else

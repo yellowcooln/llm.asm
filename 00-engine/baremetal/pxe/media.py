@@ -59,7 +59,8 @@ def main():
     p.add_argument('--model', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     mode = p.add_mutually_exclusive_group()
-    mode.add_argument('--diagnostic', action='store_true', help='enable JetKVM/serial diagnostics')
+    mode.add_argument('--diagnostic', action='store_true', help='enable console/serial diagnostics')
+    mode.add_argument('--qwen-run', action='store_true', help='one local GPU completion, then halt')
     mode.add_argument('--timed', action='store_true', help='D16 probe; reboots once instead of inference')
     mode.add_argument('--m2-timed', action='store_true', help='M2 compute and VRAM probe; reboots once')
     args = p.parse_args()
@@ -75,7 +76,9 @@ def main():
         # NASM 2.16 lacks the new flat-PE absolute-relocation warning names.
         help_text = subprocess.check_output(['nasm', '-h'], text=True)
         flags = ['-w-' + w for w in ('reloc-abs-dword', 'reloc-abs-qword') if w in help_text]
-        if args.diagnostic or args.timed or args.m2_timed:
+        if args.qwen_run:
+            flags.append('-DPXE_QWEN_RUN')
+        if args.diagnostic or args.timed or args.m2_timed or args.qwen_run:
             flags.append('-DPXE_DIAG')
         if args.timed or args.m2_timed:
             flags.append('-DPXE_TIMED')

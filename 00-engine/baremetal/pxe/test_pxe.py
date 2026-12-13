@@ -25,6 +25,36 @@ exit 1
 
 
 class TestPXE(unittest.TestCase):
+    def test_qwen_only_replaces_old_menu(self):
+        import menu
+        old = menu.render(BASE, URL, [MAC], URL+'-d.img', URL+'-t.img', URL+'-m.img')
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'input.ipxe'
+            path.write_text(old)
+            cmd = ['python3', ROOT/'pxe/menu.py', path, '--image', URL, '--mac', MAC, '--qwen-only']
+            run = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            text = run.stdout
+            self.assertEqual(menu.remove(text), BASE)
+            self.assertEqual(text.count('item llm3060'), 1)
+            self.assertEqual(text.count('sanboot '), 1)
+            self.assertEqual(text.count('iseq ${netX/mac} '+MAC), 2)
+            self.assertIn('Qwen3.5 - GPU inference', text)
+            self.assertNotIn('TIMED RESET', text)
+            path.write_text(text)
+            self.assertEqual(subprocess.check_output(cmd, text=True), text)
+            for opt in ('--timed', '--diagnostic', '--m2-timed'):
+                self.assertNotEqual(subprocess.run(cmd+[opt, URL+'-other.img'], capture_output=True).returncode, 0)
+
+    def test_inference_profile(self):
+        help_text = subprocess.check_output(['python3', ROOT/'pxe/media.py', '--help'], text=True)
+        self.assertIn('--qwen-run', help_text)
+        res = subprocess.run(['python3', ROOT/'pxe/media.py', '--firmware', 'absent',
+                              '--model', 'absent', '--output', 'absent', '--timed', '--qwen-run'],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn('not allowed with argument', res.stderr)
+
     def test_menu(self):
         import menu
         text = menu.render(BASE, URL, [MAC])
