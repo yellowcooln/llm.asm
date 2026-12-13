@@ -1,0 +1,5 @@
+[Unit]
+Wants=networking.service network-online.target
+After=networking.service network-online.target
+RequiresMountsFor=/srv/models
+ConditionPathIsMountPoint=/srv/models

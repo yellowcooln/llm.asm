@@ -4,6 +4,12 @@
 ; Pure x86-64 NASM, zero Linux, zero nvidia.ko, zero CUDA, zero C.
 ; ============================================================================
 
+; The PXE GA104 also needs the 64 subcontext headers (upstream #197).
+%ifdef GPU_TARGET_AD10X
+    %define M2_SIZE_MAIN_HEADERS 1
+%elifdef PXE_3060
+    %define M2_SIZE_MAIN_HEADERS 1
+%endif
 %define RPC_GET_STATIC_INFO             65
 %define M2_NV01_ROOT_CLIENT             0x00000041
 %define M2_NV01_DEVICE_0                0x00000080
@@ -839,9 +845,12 @@ ga102_run_m2:
     jz .reg_next
     mov rbx,[rax+0]                     ; base
     mov rcx,[rax+8]                     ; limit
+    ; field_reg and nl use RAX. Keep the region descriptor for flags/reservation.
+    push rax
     show64 k_m2_reg0,rbx
     show64 k_m2_lim,rcx
     call nl
+    pop rax
     ; Skip protected (byte [rax+30]) or blacklisted (byte [rax+31])
     cmp byte [rax+30],0
     jne .reg_next
@@ -1207,9 +1216,9 @@ ga102_run_m2:
         je %%skip
         mov rbp,rax                     ; exact size for PROMOTE_CTX (GSP computes header = size - 0x40600!)
         lea rbx,[rax+(%4)]              ; mapped size with headroom AFTER size so FECS never walks off end!
-    %ifdef GPU_TARGET_AD10X
+    %ifdef M2_SIZE_MAIN_HEADERS
         %if %1 == 0
-            ; AD102 FECS fails the first GR context load (CTXSW mailbox0=2, mailbox6=0x15)
+            ; GA104/AD102 FECS may fail the first GR context load
             ; unless MAIN is promoted the way kernel RM does it:
             ; ALIGN_UP(size, 4K) + 4K * 64 per-subcontext headers.
             add rbp,4095

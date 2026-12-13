@@ -21,6 +21,7 @@
 load_qwen35_payloads:
     ; 1. Load GSP.DAT (manifest entry #1) into payloads[1] using existing load_file
     lea r12,[manifest]
+%ifndef PXE_3060
     ; Skip entry #0 (MODEL.DAT)
     lea r12,[r12+16]
 .sk0:
@@ -29,6 +30,7 @@ load_qwen35_payloads:
     jne .sk0
     add r12,7
     and r12,-8
+%endif
     lea r13,[payloads+16]
     call load_file
 
@@ -54,6 +56,9 @@ load_qwen35_payloads:
     boot_call 40
     checked
 
+%ifdef PXE_3060
+    call pxe_select_disk
+%else
     ; 4. Scan all EFI_BLOCK_IO_PROTOCOL handles for our "ASMLGGUF" superblock at 104 MiB
     mov edi,2                           ; ByProtocol
     lea rsi,[block_io_guid]
@@ -124,6 +129,7 @@ load_qwen35_payloads:
     mov [q35_ple_size],rax
     mov rax,[q35_sb_buf+32]
     mov [q35_ple_off],rax
+%endif
     mov qword [q35_ple_pa],0
 
     say k_q35_loading
@@ -152,6 +158,9 @@ load_qwen35_payloads:
     mov rax,[q35_gguf_pa]
     cmp dword [rax],0x46554747
     jne fail
+%ifdef PXE_3060
+    call pxe_verify_model
+%endif
     say k_q35_loaded
 
     ; Optional secondary PLE N-gram GGUF shard (Qwen4-35B-A3B 11 GiB RAM table!)
@@ -231,6 +240,10 @@ load_qwen35_payloads:
     mov [q35_done_mb],rax
     mov al,'.'
     call emit_serial_only
+%ifdef PXE_3060
+    lea rsi,[pxe_dot]
+    call pxe_status
+%endif
     jmp .rd_lp
 .rd_done:
     pop rbp

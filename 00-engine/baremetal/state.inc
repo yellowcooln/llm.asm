@@ -1,6 +1,14 @@
 idt: resb 4096
 tss: resb 104
 handle: resq 1
+%ifdef PXE_3060
+pxe_device: resq 1
+sha256_use_ni: resb 1
+reserve_align 16
+sha256_ctx: resd 8
+sha256_pad: resb 128
+pxe_digest: resb 32
+%endif
 system_table: resq 1
 bs: resq 1
 protocol: resq 1

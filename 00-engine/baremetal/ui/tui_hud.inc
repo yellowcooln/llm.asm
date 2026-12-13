@@ -1322,7 +1322,11 @@ tui_hud_refresh_cards:
     shr r13,20
     test r13,r13
     jnz .vr_nz
+%ifdef PXE_3060
+    mov r13,12288
+%else
     mov r13,24576
+%endif
 .vr_nz:
     mov r14,[m2_vram_limit]
     sub r14,[m2_vram_cur]

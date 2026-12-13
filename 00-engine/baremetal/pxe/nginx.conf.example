@@ -1,0 +1,18 @@
+# In the http{} context. Replace documentation-only addresses before use.
+log_format llm_pxe '$remote_addr $time_iso8601 $request_method $status $http_range $body_bytes_sent';
+server {
+    listen 192.0.2.10:8081;
+    server_name _;
+    access_log /var/log/nginx/llm-pxe.log llm_pxe;
+    location = /rtx3060.img {
+        allow 192.0.2.20;
+        deny all;
+        limit_except GET { deny all; }
+        alias /srv/models/pxe/rtx3060.img;
+        default_type application/octet-stream;
+        gzip off;
+        max_ranges 1;
+        sendfile on;
+    }
+    location / { return 404; }
+}

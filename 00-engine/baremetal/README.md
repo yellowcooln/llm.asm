@@ -2,6 +2,10 @@
 
 The RTX 3090 path boots from UEFI, starts the signed GA10x GSP-RM firmware, creates Ampere compute and DMA channels, and submits SM86 kernels for Qwen3.5 and Qwen4 inference. `make qwen35-efi` builds `build/BOOTX64_QWEN35.EFI`. The root README records the hardware configurations, GGUF media commands and measured decode rates. [Hardware results and media instructions](../../README.md)
 
+## RTX 3060 UEFI network boot (experimental)
+
+For a GA104 RTX 3060 12 GB (`10de:2487`), see the [diskless iPXE profile](pxe/README.md). The separate `pxe-3060` target loads a single Qwen3.5 GGUF from a read-only HTTP SAN disk. Network loading and post-boot LAN support are independent.
+
 ## LAN console and API
 
 Connect to the IPv4 address and port printed by `/net`. Use the boot token in the built-in chat page at `/` or pass it in an `Authorization: Bearer <token>` header to `/v1/models`, `/v1/chat/completions`, `/apps/<name>` and `/preview` (`POST /v1/chat/completions` requires `Content-Type: application/json`; pass `NASMFLAGS=-DCORS_ALLOW_ANY` at build time if cross-origin browser access is needed). The HTTP Host must be `<appliance-ip>:8080`. `GET /health` returns `{"status":"ok"}`. Writable HTML, including the `patch_web_ui` preview, is sandboxed. The credential-entry page comes from the EFI image.

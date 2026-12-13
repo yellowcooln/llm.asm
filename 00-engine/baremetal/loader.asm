@@ -60,6 +60,12 @@ entry:
     checked
     mov rdi,[protocol]
     mov rdi,[rdi+24]
+%ifdef PXE_3060
+    mov [pxe_device],rdi                ; only read from the actual EFI boot disk
+    lea rsi,[pxe_welcome]
+    call pxe_status
+    mov rdi,[pxe_device]
+%endif
     lea rsi,[fs_guid]
     lea rdx,[protocol]
     boot_call 152
@@ -461,6 +467,10 @@ check_model:
     ret
 
 %include "crc32.inc"
+%ifdef PXE_3060
+%include "load/sha256.inc"
+%include "pxe/boot.inc"
+%endif
 
 %include "discovery.inc"
 %include "runtime.inc"
@@ -507,9 +517,19 @@ data_page:
     dq PREFERRED_BASE+entry
 align 8,db 0
 manifest:
+%ifdef PXE_3060
+%include "pxe_manifest.inc"
+%include "load/sha256_data.inc"
+%include "pxe/data.inc"
+%else
 %include "build/manifest.inc"
+%endif
 %include "data.inc"
+%ifdef PXE_3060
+%include "build/pxe_ga102.inc"
+%else
 %include "build/ga102_blobs.inc"
+%endif
 align 512, db 0
 data_end:
 absolute data_end

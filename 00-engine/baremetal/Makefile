@@ -66,6 +66,14 @@ iso: build/BOOTX64_QWEN35.EFI
 	@if [ -z "$(GGUF)" ]; then echo "Usage: make iso GGUF=/path/to/model.gguf [PLE_GGUF=/path/to/ple.gguf] [TARGET=nvidia-ga10x] [ISO_OUT=out.iso]"; exit 1; fi
 	bash qwen35/pack_iso.sh "$(GGUF)" "$(ISO_OUT)" build/BOOTX64_QWEN35.EFI build/GSP.DAT "$(PLE_GGUF)"
 
+# Dedicated GA104 network disk: the ordinary MODEL.DAT fixture is not used.
+PXE_OUT ?= build/rtx3060.img
+.PHONY: pxe-3060
+pxe-3060: qwen35/build/qwen35_bm.bin | build
+	@test "$(TARGET)" = nvidia-ga10x && test -n "$(GGUF)" || { echo "Use TARGET=nvidia-ga10x GGUF=/path/to/qwen35.gguf"; exit 1; }
+	python3 tests/extract_ga102_blobs.py "$(NVIDIA)" build/pxe_ga102.inc GA102
+	python3 pxe/media.py --firmware "$(FIRMWARE)" --model "$(GGUF)" --output "$(PXE_OUT)"
+
 # TARGET_DEFINES selects the target's GSP signature section in radix3.asm; the chip stamp
 # rebuilds these objects when TARGET switches between GA102 and AD102.
 

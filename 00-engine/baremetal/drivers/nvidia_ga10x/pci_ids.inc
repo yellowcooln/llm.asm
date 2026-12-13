@@ -16,6 +16,10 @@
 
 align 8, db 0
 gpu_pci_id_table:
+%ifdef PXE_3060
+    ; This profile must never fall back to a second GPU on a mixed host.
+    GPU_SKU 0x10de, 0x2487, 1, k_sku_3060_ga104, k_tdp_170w
+%else
     ; --- GA102 Desktop & Workstation (24 GB / 12 GB / 10 GB / 48 GB) ---
     GPU_SKU 0x10de, 0x2204, 1, k_sku_3090,   k_tdp_350w
     GPU_SKU 0x10de, 0x2203, 1, k_sku_3090ti, k_tdp_450w
@@ -36,8 +40,12 @@ gpu_pci_id_table:
     GPU_SKU 0x10de, 0x24b0, 1, k_sku_a4000,  k_tdp_140w
     GPU_SKU 0x10de, 0x2503, 1, k_sku_3060,   k_tdp_170w
     GPU_SKU 0x10de, 0x2504, 1, k_sku_3060,   k_tdp_170w
+%endif
     dd 0, 0, 0, 0, 0, 0
 
+%ifdef PXE_3060
+k_sku_3060_ga104: db ` GPU 0 :: RTX 3060 GA104 `,0
+%endif
 k_sku_3090:    db ` GPU 0 :: RTX 3090 GA102 `,0
 k_sku_3090ti:  db ` GPU 0 :: RTX 3090 Ti GA102 `,0
 k_sku_3080ti:  db ` GPU 0 :: RTX 3080 Ti GA102 `,0

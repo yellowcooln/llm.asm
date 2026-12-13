@@ -28,7 +28,7 @@ k_retry: db ` stale-key retries=`,0
 k_bdf: db `PCI seg:BDF=`,0
 k_id: db ` device:vendor=`,0
 k_bar: db ` BAR`,0
-k_ga102: db `GA102 10de:2204 matches=`,0
+k_ga102: db `Target GPU matches=`,0
 k_rsdp: db `ACPI RSDP=`,0
 k_xsdt: db ` XSDT=`,0
 k_mcfg: db ` MCFG=`,0
@@ -75,9 +75,9 @@ c_selftest: db `selftest`,0
 c_gpu: db `gpu`,0
 c_reboot: db `reboot`,0
 c_shutdown: db `shutdown`,0
-k_no_gpu: db `GPU: no GA102 (10de:2204) found\r\n`,0
-k_pci_cmd: db `GA102 PCI_CMD=`,0
-k_gpu_bar0: db `GA102 BAR0=`,0
+k_no_gpu: db `GPU: no matching PCI device found\r\n`,0
+k_pci_cmd: db `GPU PCI_CMD=`,0
+k_gpu_bar0: db `GPU BAR0=`,0
 k_gpu_bar1: db ` BAR1=`,0
 k_gpu_bar3: db ` BAR3=`,0
 k_pmc0: db `PMC_BOOT_0=`,0
@@ -158,7 +158,7 @@ k_m1_statq_to: db `M1 ERR: GSP status queue timeout `,0
 k_m1_ev_fn: db `GSP EVENT fn=`,0
 k_m1_ev_len: db ` len=`,0
 k_m1_ev_res: db ` res=`,0
-k_m1_init_done: db `*** GSP_INIT_DONE RECEIVED FROM REAL RTX 3090 (ZERO LINUX!) *** res=`,0
+k_m1_init_done: db `*** GSP_INIT_DONE RECEIVED (ZERO LINUX!) *** res=`,0
 k_m1_init_to: db `M1 ERR: timeout waiting for GSP_INIT_DONE `,0
 k_m1_erx: db `M1 ERR: Radix3 build failed\r\n`,0
 k_m1_egrv: db `M1 ERR: GSP reset into RISC-V failed\r\n`,0
@@ -249,9 +249,9 @@ k_m2_pdok:  db `M2 Ampere GMMU v2 SET_PAGE_DIRECTORY OK PD3=`,0
 k_m2_chok:  db `M2 Channels OK (0xC56F + 0xC7C0 Compute + 0xC7B5 Copy) tokComp=`,0
 k_m2_tkcp:  db ` tokCopy=`,0
 k_m2_subok: db `M2 Subchannels 1(Compute) & 4(Copy) initialized & sem signaled!\r\n`,0
-k_m2_sass:  db `M2 Launching 256-thread SM86 SASS kernel on REAL RTX 3090 (ZERO LINUX)...\r\n`,0
+k_m2_sass:  db `M2 Launching 256-thread SM86 SASS kernel on GPU (ZERO LINUX)...\r\n`,0
 k_m2_semok: db `M2 QMD RELEASE0 semaphore signaled! Running 0xC7B5 DMA VRAM->Sysmem...\r\n`,0
-k_m2_pass:  db `*** M2 PASS: 256/256 SM86 SASS THREADS + GDDR6X DMA VERIFIED (ZERO LINUX!) *** out[0]=`,0
+k_m2_pass:  db `*** M2 PASS: 256/256 SM86 SASS THREADS + VRAM DMA VERIFIED (ZERO LINUX!) *** out[0]=`,0
 k_m2_o255:  db ` out[255]=`,0
 k_m2_fail:  db `M2 ERR step=`,0
 k_m2_fn:    db ` fn=`,0
@@ -309,7 +309,11 @@ k_st_prefill:  db `PREFILLING`,0
 k_st_decode:   db `INFERRING `,0
 k_hud_c1:      db ` GPU 0 :: RTX 3090 GA102 `,0
 k_hud_c2:      db ` GPU COMPUTE UTIL (NVTOP) `,0
+%ifdef PXE_3060
+k_hud_c3:      db ` GDDR6 MEMORY (12 GB) `,0
+%else
 k_hud_c3:      db ` GDDR6X MEMORY (24 GB) `,0
+%endif
 k_hud_c4:      db ` INFERENCE & CONTEXT `,0
 k_hud_c5:      db ` RING-0 RUNTIME `,0
 k_hud_pcie:    db `PCIe : Gen`,0
@@ -351,7 +355,7 @@ k_hud_uptm:    db `UPTM : `,0
 k_hud_64k:     db `| 64K NATIVE`,0
 k_hud_kvarch:  db `KV   : 10L FP16 + 30L DeltaNet`,0
 k_hud_io:      db `I/O  : 1280x800 GOP + COM1/PS2`,0
-k_tui_foot_l:  db `llm.asm  |  Zero-Linux Bare-Metal RTX 3090 Inference OS`,0
+k_tui_foot_l:  db `llm.asm  |  Zero-Linux Bare-Metal GPU Inference OS`,0
 k_tui_foot_r:  db `/clear /think /stats /net /help /reboot /shutdown`,0
 %include "os/os_data.inc"
 align 256, db 0
