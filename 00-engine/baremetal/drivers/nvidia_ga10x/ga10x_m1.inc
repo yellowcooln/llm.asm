@@ -1147,7 +1147,7 @@ ga102_run_fwsec_frts:
 
 .init_done:
 %ifdef PXE_TIMED
-    jmp timed_result                    ; never enter M2 or run inference
+    jmp timed_result                    ; only the M2 variant may continue to compute
 %endif
     pxe_step 17, "GSP_INIT_DONE | checking result"
     say k_m1_init_done

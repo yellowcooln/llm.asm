@@ -61,6 +61,7 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--diagnostic', action='store_true', help='enable JetKVM/serial diagnostics')
     mode.add_argument('--timed', action='store_true', help='D16 probe; reboots once instead of inference')
+    mode.add_argument('--m2-timed', action='store_true', help='M2 compute and VRAM probe; reboots once')
     args = p.parse_args()
     out = args.output.absolute()
     if out.exists() or out.is_symlink() or out.suffix != '.img':
@@ -74,10 +75,12 @@ def main():
         # NASM 2.16 lacks the new flat-PE absolute-relocation warning names.
         help_text = subprocess.check_output(['nasm', '-h'], text=True)
         flags = ['-w-' + w for w in ('reloc-abs-dword', 'reloc-abs-qword') if w in help_text]
-        if args.diagnostic or args.timed:
+        if args.diagnostic or args.timed or args.m2_timed:
             flags.append('-DPXE_DIAG')
-        if args.timed:
+        if args.timed or args.m2_timed:
             flags.append('-DPXE_TIMED')
+        if args.m2_timed:
+            flags.append('-DPXE_M2_TIMED')
         subprocess.run(['nasm', '-Wall', '-Werror', *flags,
                         '-DQWEN35_ENGINE', '-DGPU_TARGET_GA10X',
                         '-DPXE_3060', '-I', str(work)+'/', '-f', 'bin',

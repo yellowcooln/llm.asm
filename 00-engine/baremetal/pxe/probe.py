@@ -13,6 +13,71 @@ import time
 TIMED = {'reset-ok': 20, 'reset-error': 40, 'reset-timeout': 60}
 
 
+M2 = {'m2-ok': 30, 'm2-gsp': 50, 'm2-timeout': 50, 'm2-setup': 70,
+      'm2-bind': 90, 'm2-compute': 110, 'm2-copy': 110, 'm2-mismatch': 110}
+TIMED.update(M2)
+
+
+def m2_fixture(case, root, tmp, source):
+    # VM ONLY: keep the real M1 and M2 call/return frames. Skip GPU MMIO,
+    # enter the actual post-HS poll, exercise real error exits or the entire
+    # readback comparator. No fixture inputs exist in a deployable build.
+    name = 'drivers/nvidia_ga10x/'
+    entry = (root/(name+'ga10x_probe.inc')).read_text()
+    anchor = '    call ga102_run_fwsec_frts\n'
+    assert entry.count(anchor) == 1
+    (tmp/'probe_entry.inc').write_text(entry.replace(anchor, '.test_m1:\n'+anchor))
+    m1 = (tmp/'probe_m1.inc').read_text()
+    anchor = '    ; === M1a: Compute WPR2/FRTS'
+    assert m1.count(anchor) == 1
+    (tmp/'probe_m1.inc').write_text(m1.replace(anchor, '    jmp .test_after_hs\n'+anchor))
+    m2 = (root/(name+'ga10x_m2.inc')).read_text()
+    anchor = '    say k_m2_start\n'
+    assert m2.count(anchor) == 1
+    target = {'m2-setup': 19, 'm2-bind': 20, 'm2-copy': 23}
+    if case in target:
+        injection = f'    jmp .err{target[case]}\n'
+    elif case == 'm2-compute':
+        # A larger stale semaphore would satisfy the general >= wait. The
+        # sequential probe must instead time out and take the real err22.
+        injection = """
+    lea rdi,[m2_qmd_buf+0x2000]
+    mov rsi,0xcafebabe12345678
+    mov qword [rdi],-1
+    call m2_wait_u64
+    test eax,eax
+    jz .err22
+    ud2
+"""
+    elif case in ('m2-ok', 'm2-mismatch'):
+        values = [4096+3*i for i in range(256)]
+        if case == 'm2-mismatch':
+            values[-1] ^= 1  # a bad last word must never produce a pass
+        injection = '    jmp .copy_test\n.test_vector: dd '+','.join(map(str, values))+"""
+.copy_test:
+    lea rdi,[m2_qmd_buf+0x2000]
+    mov rsi,0xcafebabe12345678
+    mov [rdi],rsi
+    call m2_wait_u64
+    test eax,eax
+    jz halt
+    lea rsi,[.test_vector]
+    lea rdi,[m2_qmd_buf+0x3000]
+    mov ecx,256
+    rep movsd
+    lea r8,[m2_qmd_buf+0x3000]
+    xor ecx,ecx
+    jmp .v_lp
+"""
+    else:
+        injection = '    ud2\n'  # GSP error or timeout must not reach M2
+    (tmp/'probe_m2.inc').write_text(m2.replace(anchor, injection))
+    for old, new in [('ga10x_probe.inc', 'probe_entry.inc'), ('ga10x_m2.inc', 'probe_m2.inc')]:
+        assert source.count(name+old) == 1
+        source = source.replace(name+old, new)
+    return source
+
+
 def timed_fixture(case, root, tmp, source):
     # Enter at the real return site, not through the GPU handler. The test
     # mutates only a private copy; there is no runtime override in loader.asm.
@@ -22,10 +87,10 @@ def timed_fixture(case, root, tmp, source):
     assert m1.count(anchor) == source.count(rel) == 1
     (tmp/'probe_m1.inc').write_text(m1.replace(anchor, anchor+'.test_after_hs:\n'))
     seed = ''
-    if case != 'reset-timeout':
+    if case not in ('reset-timeout', 'm2-timeout'):
         # Synthetic R610 completion. Update the checksum for the result field
         # changed from the request placeholder (-1). Exercise queue_push/pop.
-        value = 0 if case == 'reset-ok' else 1
+        value = int(case in ('reset-error', 'm2-gsp'))
         seed = f"""
     lea rdi,[gsp_tx_wire]
     lea rsi,[gsp_tx_wire+48]
@@ -56,6 +121,9 @@ def timed_fixture(case, root, tmp, source):
     mov r15,rax
     jmp ga102_run_fwsec_frts.test_after_hs
 """
+    if case in M2:
+        source = m2_fixture(case, root, tmp, source)
+        code = code.replace('jmp ga102_run_fwsec_frts.test_after_hs', 'jmp gpu_probe.test_m1')
     return source.replace(rel, 'probe_m1.inc'), code
 
 
@@ -85,6 +153,8 @@ def build(case, out):
         flags = ['-w-' + w for w in ('reloc-abs-dword', 'reloc-abs-qword') if w in help_text]
         if case in TIMED:
             flags.append('-DPXE_TIMED')
+        if case in M2:
+            flags.append('-DPXE_M2_TIMED')
         subprocess.run(['nasm', '-Wall', '-Werror', *flags, '-DQWEN35_ENGINE',
                         '-DGPU_TARGET_GA10X', '-DPXE_3060', '-DPXE_DIAG', '-I', str(p)+'/',
                         '-f', 'bin', p/'probe.asm', '-o', p/'probe.efi'], cwd=root, check=True)
@@ -105,6 +175,8 @@ def check_reset(vm, monitor, serial, out, expected):
     time.sleep(.25)
     text = serial.read_bytes()
     assert marker in text, text[-350:]
+    if expected in M2.values():
+        assert b'M2 TIMED RESET' in text and b'30s PASS' in text, text[-350:]
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(6)
         s.connect(str(monitor))

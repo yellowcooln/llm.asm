@@ -123,6 +123,10 @@ m2_rpc_call:
     or rax,rdx
     mov r15,rax
 .poll:
+%ifdef PXE_M2_TIMED
+    call timed_m2_budget               ; bound even a continuous stream of events
+    jnc .fail
+%endif
     lea rdi,[gsp_mq_buf+0x41000]        ; STATUS queue
     lea rsi,[gsp_mq_buf+0x1000]         ; CMD queue
     lea rdx,[gsp_rx_wire]
@@ -462,6 +466,10 @@ m2_tlb_invalidate:
     pause
     dec ecx
     jnz .wait_tlb
+%ifdef PXE_M2_TIMED
+    xor eax,eax                        ; incomplete invalidation is not success
+    ret
+%endif
 .done:
     mov eax,1
     ret
@@ -518,6 +526,13 @@ m2_wait_u64:
 .spin:
     mov rax,[rdi]
     cmp rax,rsi
+%ifdef PXE_M2_TIMED
+    ; The smoke test submits one operation at a time. Require an exact
+    ; completion value and skip unrelated BAR0 reads for HUD accounting.
+    je .ok
+    call timed_m2_budget
+    jnc .expired
+%else
     jae .ok
 %ifdef QWEN35_ENGINE
     inc r11d
@@ -532,6 +547,7 @@ m2_wait_u64:
     inc qword [hud_wait_busy]
 .no_gr_s:
 %endif
+%endif
     pause
     rdtsc
     shl rdx,32
@@ -540,6 +556,7 @@ m2_wait_u64:
     mov rcx,45000000000
     cmp rax,rcx
     jb .spin
+.expired:
     xor eax,eax
     pop r15
     ret
@@ -907,6 +924,7 @@ ga102_run_m2:
     show32 k_m2_mbuf,eax
     call nl
 
+%ifndef PXE_M2_TIMED                    ; one smoke test, no hour-long clock boost
     ; PERF_BOOST_2X (flags=0x52, duration=3600s -> lock P0 max clocks!)
     lea rdi,[m2_rpc_body]
     mov esi,[m2_static_sum+24]
@@ -925,6 +943,7 @@ ga102_run_m2:
     jne .skip_boost_log
     say k_m2_boost
 .skip_boost_log:
+%endif
 
     ; === Step 3: Allocate RM Client / Device / Subdevice / VASpace / ChGrp / CtxShare ===
     ; 3a. NV01_ROOT_CLIENT (0x41)
@@ -1601,6 +1620,18 @@ ga102_run_m2:
 
 %macro M2_ERR 1
 .err%1:
+%ifdef PXE_M2_TIMED
+    ; No more GPU register reads after a failure. Time is from D16, not
+    ; from the failing operation. Keep setup and channel failure distinct.
+%if %1 <= 19
+    mov ecx,70
+%elif %1 <= 21
+    mov ecx,90
+%else
+    mov ecx,110
+%endif
+    jmp timed_finish
+%else
     show32 k_m2_fail,%1
     show32 k_m2_res,[m2_userd_comp+M2_USERD_GPGET]
     show32 k_m2_rmst,[m2_userd_comp+0x44]
@@ -1610,6 +1641,7 @@ ga102_run_m2:
     call nl
     xor eax,eax
     jmp .out
+%endif
 %endmacro
 M2_ERR 1
 M2_ERR 2

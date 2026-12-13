@@ -183,6 +183,15 @@ gpu_probe:
 %endif
     pxe_step 19, "M2 | smoke test"
     call ga102_run_m2
+%ifdef PXE_M2_TIMED
+    ; The sole 30s path follows the completed 256-word comparison in M2.
+    cmp eax,1
+    jne halt
+    call timed_m2_budget
+    jnc halt
+    mov ecx,30
+    jmp timed_finish
+%else
     test eax,eax
 %ifdef PXE_DIAG
     jz diag_stop
@@ -196,6 +205,7 @@ gpu_probe:
     call ga102_run_m3
 %endif
     jmp .done
+%endif
 
 .fwsec_fail:
     say k_fwsec_bad

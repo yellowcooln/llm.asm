@@ -74,6 +74,25 @@ The EFI calibrates the timestamp counter using three firmware stalls before exit
 
 For isolated KVM tests use the same `probe.py` commands above with `reset-ok`, `reset-error`, and `reset-timeout`. These **VM-only** EFI fixtures enter the real post-HS path with synthetic R610 completions or empty rings, not an emulated NVIDIA GPU. QMP must report `guest-reset` within two seconds of the target time, and the two captured frames must match. Never deploy a fixture. Test real network media separately; the no-GPU path should stop short of D16 and must not initiate a timed reset.
 
+## M2 compute and VRAM timed reset (optional)
+
+Build `pxe-3060-m2` with the same inputs, using another new `PXE_OUT` (default `build/rtx3060-m2.img`). Give it its own restricted exact-match origin location. Add `--m2-timed http://192.0.2.10:8081/rtx3060-m2.img` alongside the existing image URLs. Remove only that argument and re-render to revert. Leave the normal OS first and do not chain either timed probe automatically.
+
+**Tools → llm.asm - RTX 3060 (M2 TIMED RESET)** is a separate, one-shot reboot test, not the shorter M1 `TIMED RESET` test. Use a stopwatch or record video. Time the first restart indication from **`[D16] START TIMER NOW`**, not from selecting the entry or the end of the download. The display deliberately stops updating there. Do not reselect the test during the reboot.
+
+| Seconds after D16 | Interpretation |
+| --- | --- |
+| 30 | GSP initialization returned zero, the smoke kernel completed and all 256 words copied from VRAM matched. |
+| 50 | GSP initialization returned nonzero or missed the 10-second post-D16 deadline. M2 did not start. |
+| 70 | M2 steps 1–19: resource setup, mapping, scheduling or initial semaphore failed. |
+| 90 | M2 steps 20–21: compute/copy channel initialization failed. |
+| 110 | M2 steps 22–24: kernel completion, DMA copy or word comparison failed. |
+| No marker, ambiguous timing or no reset by 125 seconds | Inconclusive. A blocked MMIO access, exception, late result or unavailable reset path can prevent a code. |
+
+Only a valid zero-result `GSP_INIT_DONE` permits entry to the normal GA10x M2 implementation. This profile omits the sustained performance boost, bounds polling, requires exact completion semaphore values and treats a TLB invalidate timeout as failure. The success path requires the real 256-thread SM86 dispatch, a 1 KiB VRAM-to-host copy and every `out[i] == 3*i + 0x1000` check. The pass must arrive within 25 seconds of D16. The test does not start Qwen, benchmark throughput or verify all VRAM. No disk writes, boot-order changes or persistent reset flag are required.
+
+Offline `pxe/probe.py` cases: `m2-ok`, `m2-gsp`, `m2-timeout`, `m2-setup`, `m2-bind`, `m2-compute`, `m2-copy`, `m2-mismatch`. These intentionally bypass hardware in **test-only** temporary sources. They exercise the return path, reset codes and host-side checks with synthetic inputs, including a stale completion value and corruption of only the last readback word. They do not demonstrate physical GPU success. Do not deploy a fixture.
+
 ## Serve and select
 
 1. Put the finished `.img` outside any public document root, readable only by the origin service. Adapt `nginx.conf.example` to your volume, listener and **reserved client IP**. The provided example uses documentation-only addresses. On ifupdown systems with a separate data volume see `nginx-order.conf.example`. Validate `nginx -t` before activation. Confirm HEAD returns the exact file length and a request for the last sector returns 206 with the right Content-Range. Verify access from other hosts is denied.

@@ -59,7 +59,11 @@ timed_calibrate:
 timed_arm:
     cmp byte [timed_armed],0            ; a repeated HS event cannot restart time
     jne .done
+%ifdef PXE_M2_TIMED
+    pxe_step 16, "START TIMER NOW | 30s PASS / 50s GSP / 70s setup / 90s bind / 110s data"
+%else
     pxe_step 16, "START TIMER NOW | 20s OK / 40s GSP error / 60s timeout"
+%endif
     sfence                              ; finish WC framebuffer writes
     mov byte [draw_enabled],0
     mov byte [diag_serial_dead],1
@@ -88,6 +92,25 @@ timed_result:
     jne halt
     cmp dword [gsp_rx_wire+16+R610_RPC.signature],RPC_SIGNATURE
     jne halt
+%ifdef PXE_M2_TIMED
+    ; A valid M1 success only authorizes the real M2 call, never a pass code.
+    cmp dword [gsp_rx_wire+16+R610_RPC.result],0
+    jne timed_timeout
+    mov eax,1
+    jmp ga102_run_fwsec_frts.done_ret
+
+; CF=1 while the M2 wait budget remains (25s total, including GSP init).
+; Keep the first reset slot distinct from slower failures. Clobbers RAX/RDX.
+timed_m2_budget:
+    call timed_read_tsc
+    sub rax,[timed_start]
+    imul rdx,[timed_hz],25
+    cmp rax,rdx
+    ret
+
+timed_timeout:
+    mov ecx,50                         ; GSP timeout or nonzero init result
+%else
     mov ecx,20
     cmp dword [gsp_rx_wire+16+R610_RPC.result],0
     je timed_finish
@@ -96,6 +119,7 @@ timed_result:
 
 timed_timeout:
     mov ecx,60
+%endif
 
 timed_finish:
     cmp byte [timed_armed],1

@@ -100,6 +100,36 @@ class TestPXE(unittest.TestCase):
             with self.assertRaises(ValueError):
                 menu.render(BASE, URL, [MAC], diag, bad)
 
+    def test_m2_is_a_separate_opt_in(self):
+        import menu
+        diag = URL.replace('boot.img', 'diag.img')
+        timed = URL.replace('boot.img', 'timed.img')
+        m2 = URL.replace('boot.img', 'm2.img')
+        prior = menu.render(BASE, URL, [MAC], diag, timed)
+        self.assertNotIn('M2 TIMED RESET', prior)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'menu.ipxe'
+            path.write_text(prior)
+            cmd = ['python3', ROOT/'pxe/menu.py', path, '--image', URL, '--mac', MAC,
+                   '--diagnostic', diag, '--timed', timed, '--m2-timed', m2]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out = result.stdout
+        self.assertEqual(menu.remove(out), BASE)
+        self.assertEqual(menu.render(out, URL, [MAC], diag, timed), prior)
+        self.assertEqual(menu.render(out, URL, [MAC], diag, timed, m2), out)
+        match = 'iseq ${platform} efi && iseq ${buildarch} x86_64 && '
+        self.assertIn(match+'iseq ${netX/mac} '+MAC+' && item llm3060m2 ', out)
+        self.assertIn('(M2 TIMED RESET)', out)
+        self.assertIn(':llm3060m2\n'+match+'goto llm3060m2check || goto main_menu\n', out)
+        self.assertIn(':llm3060m2check\niseq ${netX/mac} '+MAC+' && goto llm3060m2boot ||\n'
+                      'goto main_menu\n:llm3060m2boot\n', out)
+        self.assertEqual(out.count('sanboot --no-describe --drive 0x81 '+m2+' || goto error'), 1)
+        self.assertIn('30/50/70/90/110', out)
+        for bad in [URL, diag, timed, '', m2+' && reboot', 'file:///boot.img']:
+            with self.assertRaises(ValueError):
+                menu.render(BASE, URL, [MAC], diag, timed, bad)
+
     def test_untrusted_firmware_is_rejected(self):
         import media
         with tempfile.TemporaryDirectory() as tmp:

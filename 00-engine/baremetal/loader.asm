@@ -38,6 +38,11 @@ efi_call:
     mov rax,%2
     call hex
 %endmacro
+%ifdef PXE_M2_TIMED
+%ifndef PXE_TIMED
+    %error PXE_M2_TIMED requires PXE_TIMED
+%endif
+%endif
 %ifdef PXE_TIMED
 %ifndef PXE_DIAG
     %error PXE_TIMED requires PXE_DIAG
@@ -261,7 +266,11 @@ entry:
     mov byte [draw_enabled],1
     say console_ready
 %ifdef PXE_TIMED
+%ifdef PXE_M2_TIMED
+    pxe_step 01, "RTX 3060 M2 TIMED RESET | one reboot after D16; no inference"
+%else
     pxe_step 01, "RTX 3060 TIMED RESET | one reboot only if D16 reached"
+%endif
     cmp qword [timed_hz],0
     jne .clock_ok
     say timed_bad_clock
